@@ -27,6 +27,38 @@ public final class MadgwickAHRS {
 
         if (gyros.isEmpty()) return out;
 
+        // GoPro Fusion reports sensor triplets in ZXY axis order. Remap each raw
+        // triplet (v0, v1, v2) -> (x, y, z) = (v1, v0, v2) so the filter sees a
+        // standard right-handed XYZ frame.
+        //
+        // Seed the filter from the first accelerometer sample: rotate the measured
+        // gravity vector onto the world vertical (0, 0, 1) so the clip opens on a
+        // level horizon (zero pitch/roll) at t = 0 instead of slewing down from the sky.
+        if (!accels.isEmpty()) {
+            Vec3Sample a0 = accels.getFirst();
+            float ax = a0.y();
+            float ay = a0.x();
+            float az = a0.z();
+            float norm = (float) Math.sqrt(ax * ax + ay * ay + az * az);
+            if (norm > 1e-6f) {
+                ax /= norm;
+                ay /= norm;
+                az /= norm;
+                // Shortest-arc quaternion rotating (ax, ay, az) -> (0, 0, 1).
+                float qw = 1.0f + az;
+                float qx = ay;
+                float qy = -ax;
+                float qz = 0.0f;
+                float qNorm = (float) Math.sqrt(qw * qw + qx * qx + qy * qy + qz * qz);
+                if (qNorm > 1e-6f) {
+                    q0 = qw / qNorm;
+                    q1 = qx / qNorm;
+                    q2 = qy / qNorm;
+                    q3 = qz / qNorm;
+                }
+            }
+        }
+
         int accelIdx = 0;
         double lastTime = gyros.getFirst().timestampSec();
 
@@ -42,9 +74,9 @@ public final class MadgwickAHRS {
 
             if (!accels.isEmpty()) {
                 Vec3Sample a = accels.get(accelIdx);
-                update(g.x(), g.y(), g.z(), a.x(), a.y(), a.z(), dt);
+                update(g.y(), g.x(), g.z(), a.y(), a.x(), a.z(), dt);
             } else {
-                updateGyroOnly(g.x(), g.y(), g.z(), dt);
+                updateGyroOnly(g.y(), g.x(), g.z(), dt);
             }
 
             out.add(new OrientationSample(t, q0, q1, q2, q3));

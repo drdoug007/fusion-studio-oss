@@ -24,3 +24,7 @@
 - **Keep Shaders Pure:** All dual-fisheye equirectangular projection, feather blending, and virtual camera OverCapture reframing must execute inside GPU fragment shaders (WGSL / GLSL), never on the CPU.
 - **Verification:** Every phase must include a standalone CLI test or unit test that runs without launching the Tauri GUI.
 
+## Execution Style (CRITICAL)
+- Never write scratch/exploratory scripts or standalone test harnesses unless explicitly asked.
+- Apply requested file edits immediately, run the exact build command once, and finish.
+
