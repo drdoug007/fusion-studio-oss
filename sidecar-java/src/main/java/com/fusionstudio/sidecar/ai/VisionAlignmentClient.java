@@ -38,6 +38,7 @@ public final class VisionAlignmentClient {
             Given the current calibration JSON, numeric seam diagnostics (lumaRatio = frontLuma/backLuma, verticalShiftPx across the 90-degree seam), and optional seam crop images:
             Return ONLY a valid JSON object with adjusted values inside safe bounds:
             {"lensFovDeg": number (185..205), "featherDeg": number (4..25), "backYawDeg": number (-10..10), "backPitchDeg": number (-10..10), "backRollDeg": number (-10..10), "backGain": number (0.6..1.4), "notes": "short explanation"}
+            Keep "notes" under 15 words. Do not wrap the JSON in markdown fences or extra prose.
             """;
 
     private final HttpClient httpClient = HttpClient.newBuilder()
@@ -122,8 +123,11 @@ public final class VisionAlignmentClient {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("model", cfg.model());
         body.put("temperature", 0.1);
-        body.put("max_tokens", 256);
+        body.put("max_tokens", 1024);
         body.put("response_format", Map.of("type", "json_object"));
+        // Disable Qwen's thinking mode so the completion budget goes to the JSON
+        // answer instead of an internal reasoning block.
+        body.put("chat_template_kwargs", Map.of("enable_thinking", false));
         body.put("messages", List.of(systemMessage, userMessage));
         return body;
     }

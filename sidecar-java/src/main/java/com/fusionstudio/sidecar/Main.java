@@ -349,6 +349,44 @@ public final class Main {
         if (!(content instanceof String s) || s.isBlank()) {
             throw new IOException("AI endpoint returned empty completion content");
         }
+        return stripToJson(s);
+    }
+
+    // Qwen's chat template wraps internal reasoning in an HTML-style
+    // pseudo-tag. The literal marker text is assembled from char codes so the
+    // source stays stable even if tag text is stripped downstream in transit.
+    private static final String LT = String.valueOf((char) 0x3C);
+    private static final String GT = String.valueOf((char) 0x3E);
+    private static final String TAG_THINK_OPEN = LT + "think" + GT;
+    private static final String TAG_THINK_CLOSE = LT + "/think" + GT;
+
+    // Strips chain-of-thought blocks, markdown fences, and surrounding prose,
+    // then slices the content from the first '{' to the last '}' so that stray
+    // text never breaks Json.parseObject downstream.
+    private static String stripToJson(String content) {
+        String s = content.strip();
+        // Strip Qwen thinking-mode blocks in case a server ever
+        // ignores enable_thinking and still emits them.
+        int open = s.indexOf(TAG_THINK_OPEN);
+        int close = s.lastIndexOf(TAG_THINK_CLOSE);
+        if (open != -1 && close > open) {
+            s = (s.substring(0, open) + s.substring(close + TAG_THINK_CLOSE.length())).strip();
+        }
+        // Strip markdown fences if the model wrapped its JSON in  anyway.
+        if (s.startsWith("```")) {
+            int firstBreak = s.indexOf('\n');
+            int lastFence = s.lastIndexOf("```");
+            if (firstBreak != -1 && lastFence > firstBreak) {
+                s = s.substring(firstBreak + 1, lastFence).strip();
+            }
+        }
+        // Slice from the first '{' to the last '}' so preamble text ("Here is the
+        // adjusted calibration:") and trailing prose never reach the parser.
+        int start = s.indexOf('{');
+        int end = s.lastIndexOf('}');
+        if (start != -1 && end > start) {
+            return s.substring(start, end + 1);
+        }
         return s;
     }
 
