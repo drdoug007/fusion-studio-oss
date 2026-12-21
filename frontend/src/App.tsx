@@ -3,6 +3,8 @@ import { Command, type Child } from '@tauri-apps/plugin-shell';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import {
   FusionViewport,
+  DEFAULT_CALIBRATION,
+  type CalibrationParams,
   type OrientationSample,
 } from './components/FusionViewport';
 
@@ -37,6 +39,17 @@ export default function App() {
   // --- Toolbar controls ---
   const [stabilize, setStabilize] = useState(true);
   const [viewMode, setViewMode] = useState<ViewMode>('equirect');
+
+  // --- Stitch calibration (lens/feather/extrinsic/projection params) ---
+  const [calibrationOpen, setCalibrationOpen] = useState(false);
+  const [calibration, setCalibration] = useState<CalibrationParams>(
+    DEFAULT_CALIBRATION,
+  );
+
+  const updateCalibration = (key: keyof CalibrationParams, value: number) =>
+    setCalibration((prev) => ({ ...prev, [key]: value }));
+
+  const resetCalibration = () => setCalibration(DEFAULT_CALIBRATION);
 
   // --- Async / UI state ---
   const [scanning, setScanning] = useState(false);
@@ -353,6 +366,20 @@ export default function App() {
             </button>
           </div>
 
+          {/* Calibration panel toggle */}
+          <button
+            onClick={() => setCalibrationOpen((o) => !o)}
+            className={`flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+              calibrationOpen
+                ? 'bg-blue-600/20 text-blue-300 ring-1 ring-blue-500'
+                : 'bg-zinc-800 text-zinc-400 hover:bg-zinc-700'
+            }`}
+            title="Toggle stitch calibration"
+          >
+            <CalibrationIcon />
+            Calibration
+          </button>
+
           <div className="flex-1" />
 
           {/* Export */}
@@ -373,23 +400,35 @@ export default function App() {
           </button>
         </div>
 
-        {/* Viewport */}
-        <div className="relative flex-1 overflow-hidden">
-          {selectedClip ? (
-            <FusionViewport
-              frontFilePath={selectedClip.front}
-              backFilePath={selectedClip.back}
-              telemetry={telemetry}
-              stabilize={stabilize}
-              mode={viewMode}
+        {/* Viewport + Calibration panel */}
+        <div className="flex flex-1 overflow-hidden">
+          <div className="relative flex-1 overflow-hidden">
+            {selectedClip ? (
+              <FusionViewport
+                frontFilePath={selectedClip.front}
+                backFilePath={selectedClip.back}
+                telemetry={telemetry}
+                stabilize={stabilize}
+                mode={viewMode}
+                calibration={calibration}
+              />
+            ) : (
+              <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
+                <FilmIcon className="h-10 w-10 text-zinc-700" />
+                <p className="text-sm text-zinc-500">
+                  Select a clip from the library to start the 360° preview.
+                </p>
+              </div>
+            )}
+          </div>
+
+          {calibrationOpen && (
+            <CalibrationPanel
+              calibration={calibration}
+              onChange={updateCalibration}
+              onReset={resetCalibration}
+              onClose={() => setCalibrationOpen(false)}
             />
-          ) : (
-            <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
-              <FilmIcon className="h-10 w-10 text-zinc-700" />
-              <p className="text-sm text-zinc-500">
-                Select a clip from the library to start the 360° preview.
-              </p>
-            </div>
           )}
         </div>
       </main>
@@ -401,6 +440,163 @@ export default function App() {
 function basename(path: string): string {
   const parts = path.split(/[/\\]/);
   return parts[parts.length - 1] || path;
+}
+
+/** A single labeled range slider for one calibration parameter. */
+function CalibrationSlider({
+  label,
+  value,
+  min,
+  max,
+  step,
+  unit,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  unit?: string;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between text-[11px]">
+        <span className="font-medium text-zinc-300">{label}</span>
+        <span className="font-mono text-zinc-400">
+          {value.toFixed(2)}
+          {unit}
+        </span>
+      </div>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(e) => onChange(parseFloat(e.target.value))}
+        className="h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-zinc-700 accent-blue-500"
+      />
+    </div>
+  );
+}
+
+/** Collapsible right-side panel with sliders for the stitch calibration params. */
+function CalibrationPanel({
+  calibration,
+  onChange,
+  onReset,
+  onClose,
+}: {
+  calibration: CalibrationParams;
+  onChange: (key: keyof CalibrationParams, value: number) => void;
+  onReset: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <div className="flex w-80 shrink-0 flex-col border-l border-zinc-800 bg-zinc-950">
+      {/* Header */}
+      <div className="flex items-center justify-between border-b border-zinc-800 px-4 py-3">
+        <h2 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+          Stitch Calibration
+        </h2>
+        <button
+          onClick={onClose}
+          className="rounded p-1 text-zinc-500 transition-colors hover:bg-zinc-800 hover:text-zinc-200"
+          title="Close calibration"
+          aria-label="Close calibration"
+        >
+          <svg
+            className="h-3.5 w-3.5"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            aria-hidden="true"
+          >
+            <path d="M6 6l12 12M18 6L6 18" />
+          </svg>
+        </button>
+      </div>
+
+      {/* Sliders */}
+      <div className="flex-1 space-y-4 overflow-y-auto p-4">
+        <CalibrationSlider
+          label="Lens FOV"
+          value={calibration.lensFovDeg}
+          min={150}
+          max={220}
+          step={0.1}
+          unit="°"
+          onChange={(v) => onChange('lensFovDeg', v)}
+        />
+        <CalibrationSlider
+          label="Feather"
+          value={calibration.featherDeg}
+          min={0}
+          max={30}
+          step={0.1}
+          unit="°"
+          onChange={(v) => onChange('featherDeg', v)}
+        />
+        <CalibrationSlider
+          label="Back Yaw"
+          value={calibration.backYawDeg}
+          min={-15}
+          max={15}
+          step={0.1}
+          unit="°"
+          onChange={(v) => onChange('backYawDeg', v)}
+        />
+        <CalibrationSlider
+          label="Back Pitch"
+          value={calibration.backPitchDeg}
+          min={-15}
+          max={15}
+          step={0.1}
+          unit="°"
+          onChange={(v) => onChange('backPitchDeg', v)}
+        />
+        <CalibrationSlider
+          label="Back Roll"
+          value={calibration.backRollDeg}
+          min={-15}
+          max={15}
+          step={0.1}
+          unit="°"
+          onChange={(v) => onChange('backRollDeg', v)}
+        />
+        <CalibrationSlider
+          label="Front Radius"
+          value={calibration.frontRadius}
+          min={0.1}
+          max={0.6}
+          step={0.01}
+          onChange={(v) => onChange('frontRadius', v)}
+        />
+        <CalibrationSlider
+          label="Back Radius"
+          value={calibration.backRadius}
+          min={0.1}
+          max={0.6}
+          step={0.01}
+          onChange={(v) => onChange('backRadius', v)}
+        />
+      </div>
+
+      {/* Reset */}
+      <div className="border-t border-zinc-800 p-4">
+        <button
+          onClick={onReset}
+          className="w-full rounded-lg bg-zinc-800 px-4 py-2 text-xs font-medium text-zinc-300 transition-colors hover:bg-zinc-700"
+        >
+          Reset to Defaults
+        </button>
+      </div>
+    </div>
+  );
 }
 
 // ================= Inline icons (no external icon dependency) =================
@@ -498,6 +694,23 @@ function Spinner({ className = 'h-3.5 w-3.5' }: { className?: string }) {
         fill="currentColor"
         d="M4 12a8 8 0 0 1 8-8v4a4 4 0 0 0-4 4H4z"
       />
+    </svg>
+  );
+}
+
+function CalibrationIcon({ className = 'h-4 w-4' }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" />
     </svg>
   );
 }

@@ -1,0 +1,10 @@
+{
+  "name": "fusion-studio-oss-root",
+  "private": true,
+  "scripts": {
+    "tauri": "./frontend/node_modules/.bin/tauri",
+    "build:sidecar": "mvn -f sidecar-java/pom.xml -Pnative package && cp sidecar-java/target/fusion-sidecar-aarch64-apple-darwin src-tauri/binaries/",
+    "dev": "npm run tauri dev"
+  }
+}
+

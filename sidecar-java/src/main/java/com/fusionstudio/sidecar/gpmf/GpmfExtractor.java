@@ -37,6 +37,7 @@ public final class GpmfExtractor {
 
     private static final class TrackTable {
         String handlerSubType;
+        String sampleFormat;
         long timescale = 1000;
         long[] chunkOffsets;
         int[] sampleSizes;
@@ -44,6 +45,10 @@ public final class GpmfExtractor {
         int[] stscFirstChunk;
         int[] stscSamplesPerChunk;
         List<Long> sampleDurations = new ArrayList<>();
+
+        boolean isGpmd() {
+            return "gpmd".equals(handlerSubType) || "gpmd".equals(sampleFormat);
+        }
     }
 
     private BoxHeader readBoxHeader(FileChannel ch, long pos, long limit) throws IOException {
@@ -82,7 +87,7 @@ public final class GpmfExtractor {
             if ("trak".equals(box.type)) {
                 TrackTable candidate = new TrackTable();
                 parseTrackBoxes(ch, box.payloadOffset, pos + box.totalSize, candidate);
-                if ("gpmd".equals(candidate.handlerSubType)) {
+                if (candidate.isGpmd()) {
                     return candidate;
                 }
             } else if (CONTAINER_BOXES.contains(box.type)) {
@@ -111,6 +116,16 @@ public final class GpmfExtractor {
                         byte[] sub = new byte[4];
                         buf.get(sub);
                         track.handlerSubType = new String(sub, StandardCharsets.US_ASCII);
+                    }
+                    case "stsd" -> {
+                        // FullBox header (4) + entry_count (4) + entry_size (4) + format FourCC (4) = 16 bytes
+                        if (payloadLen >= 16) {
+                            ByteBuffer buf = readPayload(ch, box.payloadOffset, 16);
+                            buf.position(12);
+                            byte[] fmt = new byte[4];
+                            buf.get(fmt);
+                            track.sampleFormat = new String(fmt, StandardCharsets.US_ASCII);
+                        }
                     }
                     case "mdhd" -> {
                         ByteBuffer buf = readPayload(ch, box.payloadOffset, (int) Math.min(payloadLen, 32));

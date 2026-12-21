@@ -132,10 +132,29 @@ public final class Main {
             TelemetryData raw = new GpmfExtractor().extract(Path.of(fileStr));
             List<OrientationSample> quats = new MadgwickAHRS(beta).computeOrientations(raw);
 
-            StringBuilder json = new StringBuilder(quats.size() * 64 + 32);
-            json.append("{\"count\":").append(quats.size()).append(",\"samples\":[");
-            for (int i = 0; i < quats.size(); i++) {
-                OrientationSample s = quats.get(i);
+            // A 7-minute clip at the gyro's native rate yields 1.3M+ orientation
+            // samples (~80 MB of JSON). Stride-sample down to ~40k samples so the
+            // response stays manageable; the frontend SLERPs between them anyway.
+            int total = quats.size();
+            int step = Math.max(1, total / 40000);
+            List<OrientationSample> sampled;
+            if (step == 1) {
+                sampled = quats;
+            } else {
+                sampled = new ArrayList<>(total / step + 2);
+                for (int i = 0; i < total; i += step) {
+                    sampled.add(quats.get(i));
+                }
+                // Always include the final sample so the timeline ends on the last frame.
+                if ((total - 1) % step != 0) {
+                    sampled.add(quats.get(total - 1));
+                }
+            }
+
+            StringBuilder json = new StringBuilder(sampled.size() * 64 + 32);
+            json.append("{\"count\":").append(sampled.size()).append(",\"samples\":[");
+            for (int i = 0; i < sampled.size(); i++) {
+                OrientationSample s = sampled.get(i);
                 if (i > 0) json.append(',');
                 json.append("{\"t\":").append(String.format("%.5f", s.timestampSec()))
                     .append(",\"w\":").append(String.format("%.6f", s.w()))
