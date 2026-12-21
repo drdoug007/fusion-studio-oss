@@ -5,6 +5,7 @@ import {
   FusionViewport,
   DEFAULT_CALIBRATION,
   type CalibrationParams,
+  type CameraKeyframe,
   type OrientationSample,
 } from './components/FusionViewport';
 
@@ -51,6 +52,9 @@ export default function App() {
   const [clips, setClips] = useState<Clip[]>([]);
   const [selectedClip, setSelectedClip] = useState<Clip | null>(null);
   const [telemetry, setTelemetry] = useState<OrientationSample[]>([]);
+
+  // --- OverCapture keyframe timeline (per selected clip; reset when switching clips) ---
+  const [keyframes, setKeyframes] = useState<CameraKeyframe[]>([]);
 
   // --- Toolbar controls ---
   const [stabilize, setStabilize] = useState(true);
@@ -151,6 +155,7 @@ export default function App() {
       setClips(data);
       setSelectedClip(null);
       setTelemetry([]);
+      setKeyframes([]);
       setStatusMessage(
         data.length === 0
           ? 'No GPFR/GPBK pairs found in this folder.'
@@ -166,6 +171,11 @@ export default function App() {
 
   // --- Select a clip and load its gyro telemetry ---
   const selectClip = async (clip: Clip) => {
+    // Keyframes belong to the selected clip; drop them when switching to a
+    // different clip, but keep them if the user re-clicks the same one.
+    if (selectedClip?.id !== clip.id) {
+      setKeyframes([]);
+    }
     setSelectedClip(clip);
     if (!apiBaseUrl) return;
     try {
@@ -436,6 +446,8 @@ export default function App() {
                 stabilize={stabilize}
                 mode={viewMode}
                 calibration={calibration}
+                keyframes={keyframes}
+                onKeyframesChange={setKeyframes}
               />
             ) : (
               <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import fragmentShader from '../shaders/fusionStitch.frag.glsl?raw';
@@ -10,6 +10,20 @@ export interface OrientationSample {
     y: number;
     z: number;
 }
+
+/** A single virtual-camera keyframe for an OverCapture reframing move.
+ *  All angular values are in degrees; `time` is seconds into the clip. */
+export interface CameraKeyframe {
+    time: number;
+    yaw: number;
+    pitch: number;
+    roll: number;
+    fovDeg: number;
+}
+
+/** Virtual-camera orientation without a timestamp — the shape returned by the
+ *  viewport's imperative handle. */
+export type CameraState = Omit<CameraKeyframe, 'time'>;
 
 export interface CalibrationParams {
     lensFovDeg: number;
@@ -41,6 +55,12 @@ export const DEFAULT_CALIBRATION: CalibrationParams = {
     backRadius: 0.5,
 };
 
+/** Imperative handle exposed by FusionViewport so the parent can read the live
+ *  virtual camera (e.g. to snapshot it into a keyframe). */
+export interface FusionViewportHandle {
+    getCurrentCameraState(): CameraState;
+}
+
 interface FusionViewportProps {
     frontFilePath: string | null;
     backFilePath: string | null;
@@ -48,8 +68,15 @@ interface FusionViewportProps {
     stabilize: boolean;
     mode: 'equirect' | 'overcapture';
     calibration?: CalibrationParams;
+    keyframes: CameraKeyframe[];
+    onKeyframesChange?: (next: CameraKeyframe[]) => void;
     onTimeUpdate?: (currentTime: number, duration: number) => void;
 }
+
+const DEFAULT_FOV_DEG = 95;
+/** Keyframes within this many seconds of the playhead count as "the keyframe at
+ *  the current time" and get overwritten instead of duplicated. */
+const KEYFRAME_MERGE_TOL_SEC = 0.02;
 
 const VERTEX_SHADER = `
   varying vec2 vUv;
@@ -59,15 +86,68 @@ const VERTEX_SHADER = `
   }
 `;
 
-export const FusionViewport: React.FC<FusionViewportProps> = ({
-                                                                  frontFilePath,
-                                                                  backFilePath,
-                                                                  telemetry,
-                                                                  stabilize,
-                                                                  mode,
-                                                                  calibration = DEFAULT_CALIBRATION,
-                                                                  onTimeUpdate,
-                                                              }) => {
+/** Smoothstep (cubic Hermite) easing — zero velocity at both endpoints. */
+function smoothstep(t: number): number {
+    return t * t * (3 - 2 * t);
+}
+
+/** Linear interpolation along the shortest angular path so yaw never takes the
+ *  long way around the 360° circle. */
+function shortestAngleLerp(a: number, b: number, t: number): number {
+    const diff = b - a;
+    const wrapped = ((diff % 360) + 540) % 360 - 180; // shortest signed delta in [-180, 180)
+    return a + wrapped * t;
+}
+
+/** Sample the virtual camera from a time-sorted keyframe list at a video timestamp.
+ *  Yaw follows the shortest angular path; pitch/roll/FOV use smoothstep easing. */
+function sampleKeyframes(kfs: CameraKeyframe[], time: number): CameraState {
+    if (kfs.length === 0) {
+        return { yaw: 0, pitch: 0, roll: 0, fovDeg: DEFAULT_FOV_DEG };
+    }
+    if (time <= kfs[0].time) {
+        return { yaw: kfs[0].yaw, pitch: kfs[0].pitch, roll: kfs[0].roll, fovDeg: kfs[0].fovDeg };
+    }
+    const last = kfs[kfs.length - 1];
+    if (time >= last.time) {
+        return { yaw: last.yaw, pitch: last.pitch, roll: last.roll, fovDeg: last.fovDeg };
+    }
+
+    // Binary search for the pair of keyframes surrounding `time`
+    let lo = 0;
+    let hi = kfs.length - 1;
+    while (lo + 1 < hi) {
+        const mid = (lo + hi) >> 1;
+        if (kfs[mid].time <= time) lo = mid;
+        else hi = mid;
+    }
+
+    const a = kfs[lo];
+    const b = kfs[hi];
+    const span = b.time - a.time;
+    const t = span > 1e-6 ? (time - a.time) / span : 0;
+
+    return {
+        yaw: shortestAngleLerp(a.yaw, b.yaw, t),
+        pitch: a.pitch + (b.pitch - a.pitch) * smoothstep(t),
+        roll: a.roll + (b.roll - a.roll) * smoothstep(t),
+        fovDeg: a.fovDeg + (b.fovDeg - a.fovDeg) * smoothstep(t),
+    };
+}
+
+export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportProps>((props, ref) => {
+    const {
+        frontFilePath,
+        backFilePath,
+        telemetry,
+        stabilize,
+        mode,
+        calibration = DEFAULT_CALIBRATION,
+        keyframes,
+        onKeyframesChange,
+        onTimeUpdate,
+    } = props;
+
     const containerRef = useRef<HTMLDivElement | null>(null);
     const frontVideoRef = useRef<HTMLVideoElement | null>(null);
     const backVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -96,11 +176,28 @@ export const FusionViewport: React.FC<FusionViewportProps> = ({
         yaw: 0,
         pitch: 0,
         roll: 0,
-        fovRad: THREE.MathUtils.degToRad(95),
+        fovRad: THREE.MathUtils.degToRad(DEFAULT_FOV_DEG),
         isDragging: false,
         lastX: 0,
         lastY: 0,
     });
+
+    // Latest-value refs so the animation loop (built once on mount) always sees the
+    // current keyframe list and mode without re-creating the GL pipeline.
+    const keyframesRef = useRef(keyframes);
+    keyframesRef.current = keyframes;
+    const modeRef = useRef(mode);
+    modeRef.current = mode;
+    const lastTimeRef = useRef(-1);
+
+    useImperativeHandle(ref, () => ({
+        getCurrentCameraState: (): CameraState => ({
+            yaw: THREE.MathUtils.radToDeg(camStateRef.current.yaw),
+            pitch: THREE.MathUtils.radToDeg(camStateRef.current.pitch),
+            roll: THREE.MathUtils.radToDeg(camStateRef.current.roll),
+            fovDeg: THREE.MathUtils.radToDeg(camStateRef.current.fovRad),
+        }),
+    }));
 
     // Binary search + SLERP quaternion lookup for current video timestamp
     const sampleGyroQuaternion = (timeSec: number, out: THREE.Quaternion): THREE.Quaternion => {
@@ -216,6 +313,24 @@ export const FusionViewport: React.FC<FusionViewportProps> = ({
             sampleGyroQuaternion(frontVid.currentTime, tempQuat);
             material.uniforms.uGyroQuat.value.set(tempQuat.x, tempQuat.y, tempQuat.z, tempQuat.w);
 
+            // Drive the virtual camera from the keyframe timeline while the clip is
+            // playing or the playhead is being scrubbed. When paused and untouched the
+            // camera stays wherever the user left it (manual drag/wheel takes over).
+            const kfs = keyframesRef.current;
+            const currentMode = modeRef.current;
+            const t = frontVid.currentTime;
+            const timeChanged = t !== lastTimeRef.current;
+            lastTimeRef.current = t;
+
+            if (currentMode === 'overcapture' && kfs.length > 0 && (timeChanged || !frontVid.paused)) {
+                const interp = sampleKeyframes(kfs, t);
+                const cam = camStateRef.current;
+                cam.yaw = THREE.MathUtils.degToRad(interp.yaw);
+                cam.pitch = THREE.MathUtils.degToRad(interp.pitch);
+                cam.roll = THREE.MathUtils.degToRad(interp.roll);
+                cam.fovRad = THREE.MathUtils.degToRad(interp.fovDeg);
+            }
+
             const cam = camStateRef.current;
             material.uniforms.uCamEuler.value.set(cam.yaw, cam.pitch, cam.roll);
             material.uniforms.uCamFovRad.value = cam.fovRad;
@@ -326,6 +441,36 @@ export const FusionViewport: React.FC<FusionViewportProps> = ({
         );
     };
 
+    // Jump the playhead to a keyframe's timestamp; the render loop then snaps the
+    // camera to that keyframe's framing (the time change re-engages keyframe drive).
+    const seekToKeyframe = (time: number) => {
+        setCurrentTime(time);
+        if (frontVideoRef.current) frontVideoRef.current.currentTime = time;
+        if (backVideoRef.current) backVideoRef.current.currentTime = time;
+    };
+
+    // Capture the current camera into a keyframe at the playhead, overwriting any
+    // existing key within KEYFRAME_MERGE_TOL_SEC so keys never stack on top of each other.
+    const addKeyframe = () => {
+        const cam = camStateRef.current;
+        const time = frontVideoRef.current?.currentTime ?? currentTime;
+        const next: CameraKeyframe = {
+            time,
+            yaw: THREE.MathUtils.radToDeg(cam.yaw),
+            pitch: THREE.MathUtils.radToDeg(cam.pitch),
+            roll: THREE.MathUtils.radToDeg(cam.roll),
+            fovDeg: THREE.MathUtils.radToDeg(cam.fovRad),
+        };
+        const merged = keyframes.filter((k) => Math.abs(k.time - time) >= KEYFRAME_MERGE_TOL_SEC);
+        merged.push(next);
+        merged.sort((a, b) => a.time - b.time);
+        onKeyframesChange?.(merged);
+    };
+
+    const clearKeyframes = () => {
+        onKeyframesChange?.([]);
+    };
+
     return (
         <div className="relative w-full h-full bg-black select-none overflow-hidden">
             <div
@@ -350,16 +495,55 @@ export const FusionViewport: React.FC<FusionViewportProps> = ({
           {formatTime(currentTime)} / {formatTime(duration)}
         </span>
 
-                <input
-                    type="range"
-                    min={0}
-                    max={duration || 0}
-                    step={0.01}
-                    value={currentTime}
-                    onChange={handleSeek}
-                    disabled={!duration}
-                    className="w-full h-1.5 bg-zinc-700 rounded-lg appearance-none cursor-pointer accent-blue-500"
-                />
+                <div className="relative flex-1">
+                    {mode === 'overcapture' && keyframes.length > 0 && (
+                        <div className="pointer-events-none absolute -top-3 left-0 right-0 h-3">
+                            {keyframes.map((kf, i) => {
+                                const pct = duration > 0 ? (kf.time / duration) * 100 : 0;
+                                return (
+                                    <button
+                                        key={`${kf.time}-${i}`}
+                                        onClick={() => seekToKeyframe(kf.time)}
+                                        className="pointer-events-auto absolute bottom-0 h-2 w-2 -translate-x-1/2 rotate-45 rounded-[1px] bg-amber-400 ring-1 ring-amber-200/60 transition-transform hover:scale-125"
+                                        style={{ left: `${pct}%` }}
+                                        title={`Keyframe @ ${formatTime(kf.time)}`}
+                                        aria-label={`Jump to keyframe at ${formatTime(kf.time)}`}
+                                    />
+                                );
+                            })}
+                        </div>
+                    )}
+                    <input
+                        type="range"
+                        min={0}
+                        max={duration || 0}
+                        step={0.01}
+                        value={currentTime}
+                        onChange={handleSeek}
+                        disabled={!duration}
+                        className="w-full h-1.5 bg-zinc-700 rounded-lg appearance-none cursor-pointer accent-blue-500"
+                    />
+                </div>
+
+                {mode === 'overcapture' && (
+                    <div className="flex items-center gap-2 shrink-0">
+                        <button
+                            onClick={addKeyframe}
+                            className="px-3 py-1 bg-amber-600 hover:bg-amber-500 rounded font-medium text-xs shrink-0"
+                            title="Add or update a keyframe at the current time"
+                        >
+                            + Keyframe
+                        </button>
+                        <button
+                            onClick={clearKeyframes}
+                            disabled={keyframes.length === 0}
+                            className="px-3 py-1 bg-zinc-700 hover:bg-zinc-600 disabled:bg-zinc-800 disabled:text-zinc-500 rounded font-medium text-xs shrink-0"
+                            title="Clear all keyframes"
+                        >
+                            Clear Keys
+                        </button>
+                    </div>
+                )}
 
                 <span className="text-zinc-400 text-xs shrink-0 hidden md:inline">
           {mode === 'overcapture' ? 'Drag: Pan/Tilt • Wheel: Zoom' : '360° View'}
@@ -367,4 +551,4 @@ export const FusionViewport: React.FC<FusionViewportProps> = ({
             </div>
         </div>
     );
-};
+});
