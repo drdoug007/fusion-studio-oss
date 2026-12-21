@@ -23,6 +23,32 @@ interface TelemetryResponse {
   samples: OrientationSample[];
 }
 
+/** Active AI vision model reported by the sidecar's /ai-config endpoint. The
+ *  raw API key never leaves the sidecar; only a boolean "is a key configured"
+ *  flag is exposed to the UI. */
+interface AiConfig {
+  model: string;
+  hasApiKey: boolean;
+}
+
+/** Numeric calibration fields the sidecar's /auto-align endpoint is allowed to
+ *  propose. Projection-center/radius params are left to manual tuning. */
+const AUTO_ALIGN_KEYS = [
+  'lensFovDeg',
+  'featherDeg',
+  'backYawDeg',
+  'backPitchDeg',
+  'backRollDeg',
+  'backGain',
+] as const satisfies readonly (keyof CalibrationParams)[];
+
+/** Shape of the sidecar's /auto-align response: the AI-proposed calibration
+ *  numbers plus a short human-readable explanation. */
+interface AutoAlignResponse extends Partial<Record<(typeof AUTO_ALIGN_KEYS)[number], number>> {
+  notes?: string;
+  error?: string;
+}
+
 type SidecarStatus = 'starting' | 'ready' | 'error';
 type ViewMode = 'equirect' | 'overcapture';
 
@@ -67,6 +93,10 @@ export default function App() {
     loadCalibration,
   );
 
+  // --- AI seam calibration (vision model config + auto-align run state) ---
+  const [aiConfig, setAiConfig] = useState<AiConfig | null>(null);
+  const [autoAligning, setAutoAligning] = useState(false);
+
   // Persist calibration so tuned values survive app restarts.
   useEffect(() => {
     try {
@@ -80,6 +110,25 @@ export default function App() {
     setCalibration((prev) => ({ ...prev, [key]: value }));
 
   const resetCalibration = () => setCalibration(DEFAULT_CALIBRATION);
+
+  // Refresh the active AI model badge whenever the sidecar becomes reachable.
+  useEffect(() => {
+    if (!apiBaseUrl) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`${apiBaseUrl}/ai-config`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data: AiConfig = await res.json();
+        if (!cancelled) setAiConfig(data);
+      } catch {
+        if (!cancelled) setAiConfig(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [apiBaseUrl]);
 
   // --- Async / UI state ---
   const [scanning, setScanning] = useState(false);
@@ -268,6 +317,53 @@ export default function App() {
       setStatusMessage(`Export failed: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setExporting(false);
+    }
+  };
+
+  // --- AI seam auto-alignment: snapshot the seam crops + luma/shift metrics,
+  // send them to the sidecar's /auto-align vision endpoint, and merge the proposed
+  // calibration numbers back into the active params. ---
+  const autoAlignSeam = async () => {
+    if (!apiBaseUrl) {
+      setStatusMessage('Sidecar is not running yet.');
+      return;
+    }
+    setAutoAligning(true);
+    setStatusMessage('Running AI seam calibration…');
+    try {
+      const analysis = await viewportRef.current?.analyzeSeamMetrics();
+      if (!analysis) {
+        throw new Error('Viewport is not ready to analyze seam metrics.');
+      }
+      const res = await fetch(`${apiBaseUrl}/auto-align`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          calibration,
+          metrics: analysis.metrics,
+          images: analysis.images,
+        }),
+      });
+      const data = (await res.json()) as AutoAlignResponse;
+      if (!res.ok || data.error) {
+        throw new Error(data.error ?? `HTTP ${res.status}`);
+      }
+      // Merge only the valid finite numeric proposals the sidecar returned.
+      setCalibration((prev) => {
+        const next = { ...prev };
+        for (const key of AUTO_ALIGN_KEYS) {
+          const value = data[key];
+          if (typeof value === 'number' && Number.isFinite(value)) {
+            next[key] = value;
+          }
+        }
+        return next;
+      });
+      setStatusMessage(data.notes || 'AI seam calibration applied.');
+    } catch (e) {
+      setStatusMessage(`Auto-align failed: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setAutoAligning(false);
     }
   };
 
@@ -511,6 +607,10 @@ export default function App() {
               onChange={updateCalibration}
               onReset={resetCalibration}
               onClose={() => setCalibrationOpen(false)}
+              aiConfig={aiConfig}
+              autoAligning={autoAligning}
+              onAutoAlign={autoAlignSeam}
+              selectedClip={selectedClip}
             />
           )}
         </div>
@@ -573,11 +673,19 @@ function CalibrationPanel({
   onChange,
   onReset,
   onClose,
+  aiConfig,
+  autoAligning,
+  onAutoAlign,
+  selectedClip,
 }: {
   calibration: CalibrationParams;
   onChange: (key: keyof CalibrationParams, value: number) => void;
   onReset: () => void;
   onClose: () => void;
+  aiConfig: AiConfig | null;
+  autoAligning: boolean;
+  onAutoAlign: () => void;
+  selectedClip: Clip | null;
 }) {
   return (
     <div className="flex w-80 shrink-0 flex-col border-l border-zinc-800 bg-zinc-950">
@@ -715,8 +823,31 @@ function CalibrationPanel({
         />
       </div>
 
-      {/* Reset */}
-      <div className="border-t border-zinc-800 p-4">
+      {/* AI seam auto-alignment + reset */}
+      <div className="space-y-3 border-t border-zinc-800 p-4">
+        <div className="flex items-center justify-between gap-2 text-[10px]">
+          <span className="uppercase tracking-wider text-zinc-500">AI Vision Model</span>
+          <span
+            className={`truncate rounded px-1.5 py-0.5 font-mono ${
+              aiConfig
+                ? 'bg-blue-600/20 text-blue-300 ring-1 ring-blue-500'
+                : 'bg-zinc-800 text-zinc-500'
+            }`}
+            title={aiConfig ? aiConfig.model : 'No AI vision model configured'}
+          >
+            {aiConfig
+              ? `${aiConfig.model}${aiConfig.hasApiKey ? ' (Key OK)' : ' (No Key)'}`
+              : 'AI Offline'}
+          </span>
+        </div>
+        <button
+          onClick={onAutoAlign}
+          disabled={!selectedClip || autoAligning || !aiConfig}
+          className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-zinc-800 disabled:text-zinc-500"
+        >
+          {autoAligning && <Spinner />}
+          Auto-Align Seam (AI)
+        </button>
         <button
           onClick={onReset}
           className="w-full rounded-lg bg-zinc-800 px-4 py-2 text-xs font-medium text-zinc-300 transition-colors hover:bg-zinc-700"

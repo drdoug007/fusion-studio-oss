@@ -40,6 +40,113 @@ export interface CalibrationParams {
     backRadius: number;
 }
 
+/** Numeric seam diagnostics + crop snapshots returned by analyzeSeamMetrics().
+ *  Ratios are the front/back luma means across each vertical stitch seam; the
+ *  shift values are the best vertical alignment offset in pixels (searched over
+ *  [-12, +12]) for the front vs. back lens columns on either side of the seam. */
+export interface SeamAnalysis {
+    metrics: {
+        leftLumaRatio: number;
+        rightLumaRatio: number;
+        leftVerticalShiftPx: number;
+        rightVerticalShiftPx: number;
+    };
+    /** Data URLs for the left-seam and right-seam crops, in that order. */
+    images: [string, string];
+}
+
+/** Pixel width/height of each seam crop read back from the GL canvas. */
+const SEAM_CROP_PX = 256;
+/** Vertical offsets (in pixels) probed when searching for the best seam alignment. */
+const SEAM_SHIFT_RANGE = 12;
+
+/** Rec. 601 luma from raw 8-bit RGB, matching the sidecar's perception of
+ *  "brightness" so the AI's luma-ratio diagnostics line up with the render. */
+function lumaAt(data: Uint8ClampedArray, idx: number): number {
+    return 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+}
+
+/** A single seam crop read back from the GL canvas, with its RGBA pixels and a
+ *  PNG data URL for the sidecar's vision endpoint. */
+interface SeamCrop {
+    data: Uint8ClampedArray;
+    dataUrl: string;
+}
+
+/** Copy a SEAM_CROP_PX x SEAM_CROP_PX region centered on (uCenter, vCenter) out of
+ *  the live WebGL canvas into an offscreen 2D context and return its pixels + a
+ *  data URL. The canvas must have preserveDrawingBuffer enabled for the readback to
+ *  be valid after the synchronous render. */
+function readSeamCrop(renderer: THREE.WebGLRenderer, uCenter: number, vCenter: number): SeamCrop {
+    const gl = renderer.domElement;
+    const cx = uCenter * gl.width;
+    const cy = (1 - vCenter) * gl.height; // GL v=0 is bottom; canvas 2D y=0 is top
+    const off = document.createElement('canvas');
+    off.width = SEAM_CROP_PX;
+    off.height = SEAM_CROP_PX;
+    const ctx = off.getContext('2d', { willReadFrequently: true });
+    if (!ctx) {
+        throw new Error('Failed to acquire a 2D context for seam crop readback.');
+    }
+    ctx.drawImage(gl, cx - SEAM_CROP_PX / 2, cy - SEAM_CROP_PX / 2, SEAM_CROP_PX, SEAM_CROP_PX, 0, 0, SEAM_CROP_PX, SEAM_CROP_PX);
+    const imageData = ctx.getImageData(0, 0, SEAM_CROP_PX, SEAM_CROP_PX);
+    return { data: imageData.data, dataUrl: off.toDataURL('image/png') };
+}
+
+/** Mean luma of one half of a seam crop (left or right of the centerline). */
+function halfMeanLuma(crop: SeamCrop, side: 'left' | 'right'): number {
+    const { data } = crop;
+    const half = SEAM_CROP_PX / 2;
+    const xStart = side === 'left' ? 0 : half;
+    let sum = 0;
+    for (let y = 0; y < SEAM_CROP_PX; y++) {
+        const rowBase = y * SEAM_CROP_PX * 4;
+        for (let x = xStart; x < xStart + half; x++) {
+            sum += lumaAt(data, rowBase + x * 4);
+        }
+    }
+    return sum / (half * SEAM_CROP_PX);
+}
+
+/** Mean luma of each row of one half of a seam crop — the 1D vertical profile used
+ *  to find the best front/back alignment offset. */
+function halfRowProfiles(crop: SeamCrop, side: 'left' | 'right'): Float32Array {
+    const { data } = crop;
+    const half = SEAM_CROP_PX / 2;
+    const xStart = side === 'left' ? 0 : half;
+    const profile = new Float32Array(SEAM_CROP_PX);
+    for (let y = 0; y < SEAM_CROP_PX; y++) {
+        const rowBase = y * SEAM_CROP_PX * 4;
+        let sum = 0;
+        for (let x = xStart; x < xStart + half; x++) {
+            sum += lumaAt(data, rowBase + x * 4);
+        }
+        profile[y] = sum / half;
+    }
+    return profile;
+}
+
+/** Search vertical offsets in [-SEAM_SHIFT_RANGE, +SEAM_SHIFT_RANGE] for the one
+ *  that best aligns two 1D row profiles (minimum sum of absolute differences).
+ *  Returns the winning offset in pixels. */
+function bestVerticalShift(a: Float32Array, b: Float32Array): number {
+    let bestShift = 0;
+    let bestError = Infinity;
+    for (let shift = -SEAM_SHIFT_RANGE; shift <= SEAM_SHIFT_RANGE; shift++) {
+        let error = 0;
+        for (let y = 0; y < SEAM_CROP_PX; y++) {
+            const by = y + shift;
+            if (by < 0 || by >= SEAM_CROP_PX) continue;
+            error += Math.abs(a[y] - b[by]);
+        }
+        if (error < bestError) {
+            bestError = error;
+            bestShift = shift;
+        }
+    }
+    return bestShift;
+}
+
 export const DEFAULT_CALIBRATION: CalibrationParams = {
     lensFovDeg: 195.0,
     featherDeg: 12.0,
@@ -64,6 +171,11 @@ export interface FusionViewportHandle {
      *  second and return a "t,yawDeg,pitchDeg,rollDeg,fovDeg" CSV for the
      *  sidecar's /export-overcapture endpoint. */
     buildOvercaptureCurve(fps?: number): string;
+    /** Freeze the feather, force an unfeathered equirectangular render, read two
+     *  256x256 crops centered on the left (u=0.25) and right (u=0.75) vertical
+     *  stitch seams, and return numeric luma/vertical-shift diagnostics plus the
+     *  crops as data URLs for the sidecar's /auto-align endpoint. */
+    analyzeSeamMetrics(): Promise<SeamAnalysis>;
 }
 
 interface FusionViewportProps {
@@ -157,6 +269,11 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
     const frontVideoRef = useRef<HTMLVideoElement | null>(null);
     const backVideoRef = useRef<HTMLVideoElement | null>(null);
     const materialRef = useRef<THREE.ShaderMaterial | null>(null);
+    // Held so the imperative handle can force a synchronous unfeathered render
+    // (for seam-crop capture) without re-creating the GL pipeline.
+    const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+    const sceneRef = useRef<THREE.Scene | null>(null);
+    const cameraRef = useRef<THREE.OrthographicCamera | null>(null);
 
     const [isPlaying, setIsPlaying] = useState(false);
     const [currentTime, setCurrentTime] = useState(0);
@@ -234,6 +351,59 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
             }
             return lines.join('\n');
         },
+        // Freeze the feather + mode, force one raw equirectangular frame, read the
+        // two seam crops off the GL canvas, then restore the uniforms. The numeric
+        // diagnostics + PNG data URLs feed the sidecar's /auto-align endpoint.
+        analyzeSeamMetrics: async (): Promise<SeamAnalysis> => {
+            const mat = materialRef.current;
+            const renderer = rendererRef.current;
+            const scene = sceneRef.current;
+            const camera = cameraRef.current;
+            if (!mat || !renderer || !scene || !camera) {
+                throw new Error('Viewport renderer is not initialized.');
+            }
+
+            const savedFeather = mat.uniforms.uFeatherDeg.value as number;
+            const savedMode = mat.uniforms.uMode.value as number;
+
+            // Unfeathered equirectangular frame so each crop shows a single lens
+            // with no blend across the seam.
+            mat.uniforms.uFeatherDeg.value = 0.0;
+            mat.uniforms.uMode.value = 0;
+            renderer.render(scene, camera);
+
+            const leftCrop = readSeamCrop(renderer, 0.25, 0.5);
+            const rightCrop = readSeamCrop(renderer, 0.75, 0.5);
+
+            mat.uniforms.uFeatherDeg.value = savedFeather;
+            mat.uniforms.uMode.value = savedMode;
+
+            // Left seam: left half = back lens, right half = front lens.
+            const leftBackMean = halfMeanLuma(leftCrop, 'left');
+            const leftFrontMean = halfMeanLuma(leftCrop, 'right');
+            // Right seam: left half = front lens, right half = back lens.
+            const rightFrontMean = halfMeanLuma(rightCrop, 'left');
+            const rightBackMean = halfMeanLuma(rightCrop, 'right');
+
+            const leftShift = bestVerticalShift(
+                halfRowProfiles(leftCrop, 'left'),
+                halfRowProfiles(leftCrop, 'right'),
+            );
+            const rightShift = bestVerticalShift(
+                halfRowProfiles(rightCrop, 'left'),
+                halfRowProfiles(rightCrop, 'right'),
+            );
+
+            return {
+                metrics: {
+                    leftLumaRatio: leftBackMean > 0 ? leftFrontMean / leftBackMean : 0,
+                    rightLumaRatio: rightBackMean > 0 ? rightFrontMean / rightBackMean : 0,
+                    leftVerticalShiftPx: leftShift,
+                    rightVerticalShiftPx: rightShift,
+                },
+                images: [leftCrop.dataUrl, rightCrop.dataUrl],
+            };
+        },
     }));
 
     // Binary search + SLERP quaternion lookup for current video timestamp
@@ -273,13 +443,22 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
         const container = containerRef.current;
         if (!container) return;
 
-        const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+        // preserveDrawingBuffer keeps the framebuffer valid for the synchronous
+        // readbacks that analyzeSeamMetrics() performs right after a forced render.
+        const renderer = new THREE.WebGLRenderer({
+            antialias: false,
+            powerPreference: 'high-performance',
+            preserveDrawingBuffer: true,
+        });
         renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
         renderer.setSize(container.clientWidth, container.clientHeight);
         container.appendChild(renderer.domElement);
+        rendererRef.current = renderer;
 
         const scene = new THREE.Scene();
         const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+        sceneRef.current = scene;
+        cameraRef.current = camera;
 
         const frontVid = document.createElement('video');
         const backVid = document.createElement('video');
