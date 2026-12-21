@@ -1,5 +1,7 @@
 package com.fusionstudio.sidecar;
 
+import com.fusionstudio.sidecar.ai.Json;
+import com.fusionstudio.sidecar.ai.VisionAlignmentClient;
 import com.fusionstudio.sidecar.gpmf.GpmfExtractor;
 import com.fusionstudio.sidecar.gpmf.GpmfExtractor.TelemetryData;
 import com.fusionstudio.sidecar.gpmf.MadgwickAHRS;
@@ -17,6 +19,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executors;
@@ -52,6 +55,8 @@ public final class Main {
         server.createContext("/telemetry", Main::handleTelemetry);
         server.createContext("/export", Main::handleExport);
         server.createContext("/export-overcapture", Main::handleExportOvercapture);
+        server.createContext("/ai-config", Main::handleAiConfig);
+        server.createContext("/auto-align", Main::handleAutoAlign);
 
         server.start();
         int port = server.getAddress().getPort();
@@ -286,6 +291,125 @@ public final class Main {
                 // best-effort cleanup
             }
         }
+    }
+
+    // ================= AI seam calibration =================
+
+    // GET /ai-config
+    // Reports the active vision model config. The raw API key never leaves the
+    // sidecar; only a boolean "is a key configured" flag is exposed here.
+    private static void handleAiConfig(HttpExchange ex) throws IOException {
+        if (handleCorsPreflight(ex)) return;
+        VisionAlignmentClient.AiConfig cfg = new VisionAlignmentClient().loadConfig();
+        Map<String, Object> safe = new LinkedHashMap<>();
+        safe.put("endpointUrl", cfg.endpointUrl());
+        safe.put("model", cfg.model());
+        safe.put("visionEnabled", cfg.sendImages());
+        safe.put("hasApiKey", !cfg.apiKey().isBlank());
+        sendJson(ex, 200, Json.write(safe));
+    }
+
+    // POST /auto-align
+    // Body: {"calibration": {...}, "metrics": {...}, "images": [dataUrl, ...]}
+    // Asks the configured vision model for adjusted seam-calibration values and
+    // returns them clamped to safe bounds.
+    private static void handleAutoAlign(HttpExchange ex) throws IOException {
+        if (handleCorsPreflight(ex)) return;
+        String body;
+        try {
+            body = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            sendJson(ex, 400, "{\"error\":\"Failed to read request body\"}");
+            return;
+        }
+
+        try {
+            String completion = new VisionAlignmentClient().suggestCalibration(body);
+            String content = extractAssistantContent(completion);
+            sendJson(ex, 200, clampCalibration(content));
+        } catch (Exception e) {
+            sendJson(ex, 500, "{\"error\":\"" + escapeJson(e.getMessage()) + "\"}");
+        }
+    }
+
+    // Pulls the assistant message content string out of a raw chat-completion response.
+    private static String extractAssistantContent(String completionJson) throws IOException {
+        Map<String, Object> root;
+        try {
+            root = Json.parseObject(completionJson);
+        } catch (RuntimeException e) {
+            throw new IOException("AI endpoint returned invalid JSON: " + e.getMessage());
+        }
+        List<?> choices = asList(root.get("choices"));
+        if (choices.isEmpty()) {
+            throw new IOException("AI endpoint returned no choices");
+        }
+        Map<String, Object> message = asMap(asMap(choices.get(0)).get("message"));
+        Object content = message.get("content");
+        if (!(content instanceof String s) || s.isBlank()) {
+            throw new IOException("AI endpoint returned empty completion content");
+        }
+        return s;
+    }
+
+    // Parses the AI-proposed JSON, clamps every numeric calibration field to a safe
+    // range, and rebuilds the response object. Fields the model omitted (or sent as
+    // non-numeric) are left out so the frontend keeps its current value.
+    private static String clampCalibration(String contentJson) throws IOException {
+        Map<String, Object> proposal;
+        try {
+            proposal = Json.parseObject(contentJson);
+        } catch (RuntimeException e) {
+            throw new IOException("AI output is not valid JSON: " + e.getMessage());
+        }
+
+        Map<String, Object> cal = new LinkedHashMap<>();
+        putClamped(cal, proposal, "lensFovDeg", 185, 205);
+        putClamped(cal, proposal, "featherDeg", 4, 25);
+        putClamped(cal, proposal, "backYawDeg", -10, 10);
+        putClamped(cal, proposal, "backPitchDeg", -10, 10);
+        putClamped(cal, proposal, "backRollDeg", -10, 10);
+        putClamped(cal, proposal, "backGain", 0.6, 1.4);
+
+        Object notes = proposal.get("notes");
+        cal.put("notes", notes instanceof String s ? s : "");
+
+        return Json.write(cal);
+    }
+
+    // Reads a numeric field from the proposal, clamps it to [min, max], and writes
+    // it to the output map.
+    private static void putClamped(Map<String, Object> out, Map<String, Object> proposal, String key, double min, double max) {
+        Double value = coerceNumber(proposal.get(key));
+        if (value == null || value.isNaN() || value.isInfinite()) {
+            return;
+        }
+        out.put(key, Math.max(min, Math.min(max, value)));
+    }
+
+    // Coerces a JSON value (number or numeric string) to a finite double, else null.
+    private static Double coerceNumber(Object value) {
+        if (value instanceof Number n) {
+            return n.doubleValue();
+        }
+        if (value instanceof String s) {
+            try {
+                double d = Double.parseDouble(s.trim());
+                return (Double.isNaN(d) || Double.isInfinite(d)) ? null : d;
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> asMap(Object value) {
+        return value instanceof Map ? (Map<String, Object>) value : Map.of();
+    }
+
+    private static List<?> asList(Object value) {
+        return value instanceof List ? (List<?>) value : List.of();
     }
 
     private static boolean handleCorsPreflight(HttpExchange ex) throws IOException {
