@@ -16,6 +16,8 @@ uniform vec2 uFrontCenter;       // Normalized UV center (default 0.5, 0.5)
 uniform vec2 uBackCenter;        // Normalized UV center (default 0.5, 0.5)
 uniform float uFrontRadius;      // Normalized fisheye circle radius (default 0.5)
 uniform float uBackRadius;       // Normalized fisheye circle radius (default 0.5)
+uniform float uTexAspect;       // Sensor pixel aspect (2704/2624) so the fisheye circle stays true
+uniform float uBackGain;        // Back sensor exposure gain (default 1.0) to match front/back
 
 varying vec2 vUv;
 
@@ -65,7 +67,9 @@ vec4 sampleFisheye(sampler2D tex, vec3 dir, vec2 center, float radius) {
     }
     float r = (alpha / maxHalfFov) * radius;
     float phi = atan(dir.y, dir.x);
-    vec2 uv = center + vec2(r * cos(phi), r * sin(phi));
+    // Scale the Y offset by the sensor aspect (2704/2624) so the 90-degree
+    // stitch boundary is a true circle in pixel space, not an oval in UV space.
+    vec2 uv = center + vec2(r * cos(phi), r * sin(phi) * uTexAspect);
     return texture2D(tex, uv);
 }
 
@@ -111,6 +115,9 @@ void main() {
 
     vec4 colFront = (wBack < 1.0) ? sampleFisheye(uFrontTex, rayFront, uFrontCenter, uFrontRadius) : vec4(0.0);
     vec4 colBack  = (wBack > 0.0) ? sampleFisheye(uBackTex, rayBack, uBackCenter, uBackRadius) : vec4(0.0);
+
+    // Match the back sensor's exposure to the front before blending the seam.
+    colBack.rgb *= uBackGain;
 
     gl_FragColor = mix(colFront, colBack, wBack);
 }

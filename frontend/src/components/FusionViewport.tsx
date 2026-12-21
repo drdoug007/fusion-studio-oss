@@ -17,6 +17,7 @@ export interface CalibrationParams {
     backYawDeg: number;
     backPitchDeg: number;
     backRollDeg: number;
+    backGain: number;
     frontCenterX: number;
     frontCenterY: number;
     backCenterX: number;
@@ -31,6 +32,7 @@ export const DEFAULT_CALIBRATION: CalibrationParams = {
     backYawDeg: 0.0,
     backPitchDeg: 0.0,
     backRollDeg: 0.0,
+    backGain: 1.0,
     frontCenterX: 0.5,
     frontCenterY: 0.5,
     backCenterX: 0.5,
@@ -183,6 +185,8 @@ export const FusionViewport: React.FC<FusionViewportProps> = ({
                 uBackCenter: { value: new THREE.Vector2(calibration.backCenterX, calibration.backCenterY) },
                 uFrontRadius: { value: calibration.frontRadius },
                 uBackRadius: { value: calibration.backRadius },
+                uTexAspect: { value: 2704.0 / 2624.0 },
+                uBackGain: { value: calibration.backGain },
             },
         });
         materialRef.current = material;
@@ -271,6 +275,7 @@ export const FusionViewport: React.FC<FusionViewportProps> = ({
         mat.uniforms.uBackCenter.value.set(calibration.backCenterX, calibration.backCenterY);
         mat.uniforms.uFrontRadius.value = calibration.frontRadius;
         mat.uniforms.uBackRadius.value = calibration.backRadius;
+        mat.uniforms.uBackGain.value = calibration.backGain;
     }, [mode, calibration]);
 
     const togglePlay = async () => {

@@ -24,6 +24,22 @@ interface TelemetryResponse {
 type SidecarStatus = 'starting' | 'ready' | 'error';
 type ViewMode = 'equirect' | 'overcapture';
 
+const CALIBRATION_STORAGE_KEY = 'fusionstudio.calibration.v1';
+
+/** Load persisted calibration from localStorage, merging over defaults so
+ *  schemas added in later versions don't leave gaps. */
+function loadCalibration(): CalibrationParams {
+  try {
+    const stored = localStorage.getItem(CALIBRATION_STORAGE_KEY);
+    if (stored) {
+      return { ...DEFAULT_CALIBRATION, ...JSON.parse(stored) };
+    }
+  } catch {
+    // Ignore corrupt/missing storage and fall back to defaults
+  }
+  return DEFAULT_CALIBRATION;
+}
+
 export default function App() {
   // --- Sidecar / API state ---
   const [apiBaseUrl, setApiBaseUrl] = useState<string | null>(null);
@@ -43,8 +59,17 @@ export default function App() {
   // --- Stitch calibration (lens/feather/extrinsic/projection params) ---
   const [calibrationOpen, setCalibrationOpen] = useState(false);
   const [calibration, setCalibration] = useState<CalibrationParams>(
-    DEFAULT_CALIBRATION,
+    loadCalibration,
   );
+
+  // Persist calibration so tuned values survive app restarts.
+  useEffect(() => {
+    try {
+      localStorage.setItem(CALIBRATION_STORAGE_KEY, JSON.stringify(calibration));
+    } catch {
+      // Ignore storage errors (e.g. private browsing or quota exceeded)
+    }
+  }, [calibration]);
 
   const updateCalibration = (key: keyof CalibrationParams, value: number) =>
     setCalibration((prev) => ({ ...prev, [key]: value }));
@@ -450,6 +475,7 @@ function CalibrationSlider({
   max,
   step,
   unit,
+  decimals = 2,
   onChange,
 }: {
   label: string;
@@ -458,6 +484,7 @@ function CalibrationSlider({
   max: number;
   step: number;
   unit?: string;
+  decimals?: number;
   onChange: (value: number) => void;
 }) {
   return (
@@ -465,7 +492,7 @@ function CalibrationSlider({
       <div className="flex items-center justify-between text-[11px]">
         <span className="font-medium text-zinc-300">{label}</span>
         <span className="font-mono text-zinc-400">
-          {value.toFixed(2)}
+          {value.toFixed(decimals)}
           {unit}
         </span>
       </div>
@@ -569,12 +596,56 @@ function CalibrationPanel({
           onChange={(v) => onChange('backRollDeg', v)}
         />
         <CalibrationSlider
+          label="Back Exposure"
+          value={calibration.backGain}
+          min={0.5}
+          max={1.5}
+          step={0.01}
+          onChange={(v) => onChange('backGain', v)}
+        />
+        <CalibrationSlider
+          label="Front Center X"
+          value={calibration.frontCenterX}
+          min={0.45}
+          max={0.55}
+          step={0.001}
+          decimals={3}
+          onChange={(v) => onChange('frontCenterX', v)}
+        />
+        <CalibrationSlider
+          label="Front Center Y"
+          value={calibration.frontCenterY}
+          min={0.45}
+          max={0.55}
+          step={0.001}
+          decimals={3}
+          onChange={(v) => onChange('frontCenterY', v)}
+        />
+        <CalibrationSlider
           label="Front Radius"
           value={calibration.frontRadius}
           min={0.1}
           max={0.6}
           step={0.01}
           onChange={(v) => onChange('frontRadius', v)}
+        />
+        <CalibrationSlider
+          label="Back Center X"
+          value={calibration.backCenterX}
+          min={0.45}
+          max={0.55}
+          step={0.001}
+          decimals={3}
+          onChange={(v) => onChange('backCenterX', v)}
+        />
+        <CalibrationSlider
+          label="Back Center Y"
+          value={calibration.backCenterY}
+          min={0.45}
+          max={0.55}
+          step={0.001}
+          decimals={3}
+          onChange={(v) => onChange('backCenterY', v)}
         />
         <CalibrationSlider
           label="Back Radius"
