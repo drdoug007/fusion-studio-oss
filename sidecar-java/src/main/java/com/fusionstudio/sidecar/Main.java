@@ -115,9 +115,15 @@ public final class Main {
         for (int i = 0; i < keys.size(); i++) {
             String id = keys.get(i);
             if (i > 0) json.append(',');
+            String backPath = backs.get(id).toString();
+            String wavPath = findMatchingWav(backPath);
             json.append("{\"id\":\"").append(escapeJson(id)).append("\",")
                 .append("\"front\":\"").append(escapeJson(fronts.get(id).toString())).append("\",")
-                .append("\"back\":\"").append(escapeJson(backs.get(id).toString())).append("\"}");
+                .append("\"back\":\"").append(escapeJson(backPath)).append("\"");
+            if (wavPath != null) {
+                json.append(",\"wav\":\"").append(escapeJson(wavPath)).append("\"");
+            }
+            json.append('}');
         }
         json.append(']');
         sendJson(ex, 200, json.toString());
@@ -176,13 +182,14 @@ public final class Main {
         }
     }
 
-    // GET /export?front=...&back=...&out=...
+    // GET /export?front=...&back=...&out=...&lensFovDeg=195
     private static void handleExport(HttpExchange ex) throws IOException {
         if (handleCorsPreflight(ex)) return;
         Map<String, String> params = parseQuery(ex.getRequestURI().getRawQuery());
         String front = params.get("front");
         String back = params.get("back");
         String out = params.get("out");
+        String lensFovDeg = params.getOrDefault("lensFovDeg", "195");
 
         if (front == null || back == null || out == null) {
             sendJson(ex, 400, "{\"error\":\"Required params: front, back, out\"}");
@@ -190,20 +197,48 @@ public final class Main {
         }
 
         String ffmpegBin = Files.exists(Path.of("/opt/homebrew/bin/ffmpeg")) ? "/opt/homebrew/bin/ffmpeg" : "ffmpeg";
-        List<String> cmd = List.of(
-                ffmpegBin, "-y",
-                "-i", front,
-                "-i", back,
-                "-filter_complex", "[0:v][1:v]hstack=inputs=2,v360=dfisheye:equirect:ih_fov=195:iv_fov=195[v]",
-                "-map", "[v]",
-                "-map", "0:a?",
-                "-c:v", "hevc_videotoolbox",
-                "-b:v", "60M",
-                "-tag:v", "hvc1",
-                "-c:a", "aac",
-                "-b:a", "320k",
-                out
-        );
+        String wavPath = findMatchingWav(back);
+        List<String> cmd = new ArrayList<>();
+        cmd.add(ffmpegBin);
+        cmd.add("-y");
+        cmd.add("-i");
+        cmd.add(front);
+        cmd.add("-i");
+        cmd.add(back);
+        if (wavPath != null) {
+            cmd.add("-i");
+            cmd.add(wavPath);
+        }
+        cmd.add("-filter_complex");
+        cmd.add("[0:v][1:v]hstack=inputs=2,v360=dfisheye:equirect:ih_fov=" + lensFovDeg + ":iv_fov=" + lensFovDeg + "[v]");
+        cmd.add("-map");
+        cmd.add("[v]");
+        if (wavPath != null) {
+            cmd.add("-map");
+            cmd.add("2:a");
+        } else {
+            cmd.add("-map");
+            cmd.add("0:a?");
+        }
+        cmd.add("-c:v");
+        cmd.add("hevc_videotoolbox");
+        cmd.add("-b:v");
+        cmd.add("60M");
+        cmd.add("-tag:v");
+        cmd.add("hvc1");
+        cmd.add("-c:a");
+        cmd.add("aac");
+        cmd.add("-b:a");
+        cmd.add(wavPath != null ? "384k" : "320k");
+        // 360-degree metadata so players (YouTube, VLC) treat the output as
+        // spherical equirectangular video rather than a flat frame.
+        cmd.add("-metadata:s:v:0");
+        cmd.add("spherical=1");
+        cmd.add("-metadata:s:v:0");
+        cmd.add("projection=equirectangular");
+        cmd.add("-metadata:s:v:0");
+        cmd.add("stereo_mode=mono");
+        cmd.add(out);
 
         try {
             Process proc = new ProcessBuilder(cmd).redirectErrorStream(true).start();
@@ -258,21 +293,41 @@ public final class Main {
             Files.writeString(cmdFile, script.toString());
 
             String ffmpegBin = Files.exists(Path.of("/opt/homebrew/bin/ffmpeg")) ? "/opt/homebrew/bin/ffmpeg" : "ffmpeg";
-            List<String> cmd = List.of(
-                    ffmpegBin, "-y",
-                    "-i", front,
-                    "-i", back,
-                    "-filter_complex", "[0:v][1:v]hstack=inputs=2,v360=dfisheye:equirect:ih_fov=" + lensFovDeg + ":iv_fov=" + lensFovDeg
-                            + ",sendcmd=f=" + cmdFile + ",v360@cam=equirect:flat:w=1920:h=1080:h_fov=95[v]",
-                    "-map", "[v]",
-                    "-map", "0:a?",
-                    "-c:v", "hevc_videotoolbox",
-                    "-b:v", "35M",
-                    "-tag:v", "hvc1",
-                    "-c:a", "aac",
-                    "-b:a", "320k",
-                    out
-            );
+            String wavPath = findMatchingWav(back);
+            List<String> cmd = new ArrayList<>();
+            cmd.add(ffmpegBin);
+            cmd.add("-y");
+            cmd.add("-i");
+            cmd.add(front);
+            cmd.add("-i");
+            cmd.add(back);
+            if (wavPath != null) {
+                cmd.add("-i");
+                cmd.add(wavPath);
+            }
+            cmd.add("-filter_complex");
+            cmd.add("[0:v][1:v]hstack=inputs=2,v360=dfisheye:equirect:ih_fov=" + lensFovDeg + ":iv_fov=" + lensFovDeg
+                    + ",sendcmd=f=" + cmdFile + ",v360@cam=equirect:flat:w=1920:h=1080:h_fov=95[v]");
+            cmd.add("-map");
+            cmd.add("[v]");
+            if (wavPath != null) {
+                cmd.add("-map");
+                cmd.add("2:a");
+            } else {
+                cmd.add("-map");
+                cmd.add("0:a?");
+            }
+            cmd.add("-c:v");
+            cmd.add("hevc_videotoolbox");
+            cmd.add("-b:v");
+            cmd.add("35M");
+            cmd.add("-tag:v");
+            cmd.add("hvc1");
+            cmd.add("-c:a");
+            cmd.add("aac");
+            cmd.add("-b:a");
+            cmd.add(wavPath != null ? "384k" : "320k");
+            cmd.add(out);
 
             Process proc = new ProcessBuilder(cmd).redirectErrorStream(true).start();
             String log = new String(proc.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
@@ -484,6 +539,23 @@ public final class Main {
             }
         }
         return map;
+    }
+
+    private static String findMatchingWav(String backMp4Path) {
+        if (backMp4Path == null || backMp4Path.isBlank()) return null;
+        Path mp4 = Path.of(backMp4Path);
+        Path dir = mp4.getParent();
+        if (dir == null) return null;
+        String name = mp4.getFileName().toString();
+        int dot = name.lastIndexOf('.');
+        String base = dot > 0 ? name.substring(0, dot) : name;
+        for (String ext : new String[]{".WAV", ".wav"}) {
+            Path candidate = dir.resolve(base + ext);
+            if (Files.exists(candidate) && Files.isRegularFile(candidate)) {
+                return candidate.toAbsolutePath().toString();
+            }
+        }
+        return null;
     }
 
     private static String escapeJson(String s) {

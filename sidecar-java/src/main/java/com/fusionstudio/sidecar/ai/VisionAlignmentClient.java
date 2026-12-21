@@ -66,6 +66,11 @@ public final class VisionAlignmentClient {
      * Sends the current calibration, seam diagnostics, and (when vision is
      * enabled) seam crop images to the configured endpoint, and returns the raw
      * chat-completion response body.
+     *
+     * <p>The frontend payload may carry optional {@code "userFeedback"} (a String
+     * describing what the user sees) and {@code "history"} (a list of prior
+     * {@code {"role": "user"|"assistant", "content": "..."}} turns). Both are
+     * injected into the chat request ahead of the current user turn.
      */
     public String suggestCalibration(String frontendPayloadJson) throws IOException, InterruptedException {
         AiConfig cfg = loadConfig();
@@ -93,32 +98,12 @@ public final class VisionAlignmentClient {
     private static Map<String, Object> buildRequest(AiConfig cfg, String frontendPayloadJson) {
         Map<String, Object> payload = parsePayload(frontendPayloadJson);
 
-        // Text turn carries the numeric calibration + seam diagnostics. The base64
-        // crops are deliberately kept out of the text and sent as image_url parts
-        // instead, so they never leak into the prompt as opaque tokens.
-        Map<String, Object> diagnostics = new LinkedHashMap<>();
-        diagnostics.put("calibration", payload.get("calibration"));
-        diagnostics.put("metrics", payload.get("metrics"));
-        String text = "Calibrate this dual-fisheye stitch. Current calibration and seam diagnostics:\n"
-                + Json.write(diagnostics);
-
-        List<Object> content = new ArrayList<>();
-        content.add(textPart(text));
-
-        if (cfg.sendImages()) {
-            for (Object image : asList(payload.get("images"))) {
-                content.add(imagePart(image));
-            }
-        }
-
-        Map<String, Object> systemMessage = new LinkedHashMap<>();
-        systemMessage.put("role", "system");
-        systemMessage.put("content", SYSTEM_PROMPT);
-
-        Map<String, Object> userMessage = new LinkedHashMap<>();
-        userMessage.put("role", "user");
-        // Plain string when there is no image to attach; multimodal parts otherwise.
-        userMessage.put("content", content.size() == 1 ? text : content);
+        List<Map<String, Object>> messages = new ArrayList<>();
+        messages.add(message("system", SYSTEM_PROMPT));
+        // Prior conversation turns (if the frontend sent any) precede the current
+        // user turn so the model sees the full calibration dialogue.
+        messages.addAll(historyMessages(payload));
+        messages.add(message("user", buildUserMessageContent(payload, cfg)));
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("model", cfg.model());
@@ -128,8 +113,78 @@ public final class VisionAlignmentClient {
         // Disable Qwen's thinking mode so the completion budget goes to the JSON
         // answer instead of an internal reasoning block.
         body.put("chat_template_kwargs", Map.of("enable_thinking", false));
-        body.put("messages", List.of(systemMessage, userMessage));
+        body.put("messages", messages);
         return body;
+    }
+
+    /** Builds a chat message with the given role and string or multimodal-part content. */
+    private static Map<String, Object> message(String role, Object content) {
+        Map<String, Object> msg = new LinkedHashMap<>();
+        msg.put("role", role);
+        msg.put("content", content);
+        return msg;
+    }
+
+    /**
+     * Extracts the optional "history" turns from the frontend payload into chat
+     * messages. Turns with an unrecognized role or blank/non-string content are
+     * skipped so a malformed history entry can never corrupt the request.
+     */
+    private static List<Map<String, Object>> historyMessages(Map<String, Object> payload) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Object turn : asList(payload.get("history"))) {
+            if (!(turn instanceof Map<?, ?> map)) {
+                continue;
+            }
+            Object role = map.get("role");
+            Object content = map.get("content");
+            if (!(role instanceof String r) || !(content instanceof String c) || c.isBlank()) {
+                continue;
+            }
+            String normalized = r.strip().toLowerCase();
+            if (!normalized.equals("user") && !normalized.equals("assistant")) {
+                continue;
+            }
+            out.add(message(normalized, c));
+        }
+        return out;
+    }
+
+    /**
+     * Builds the current user turn's content: the visual feedback the user typed
+     * (placed prominently so the model adjusts yaw/pitch/roll/fov/feather/gain
+     * to what the user actually sees), then the numeric calibration + seam
+     * diagnostics. The base64 crops are deliberately kept out of the text and
+     * sent as image_url parts instead, so they never leak into the prompt as
+     * opaque tokens.
+     *
+     * <p>Plain string when there is no image to attach; multimodal parts otherwise.
+     */
+    private static Object buildUserMessageContent(Map<String, Object> payload, AiConfig cfg) {
+        StringBuilder text = new StringBuilder();
+        Object feedback = payload.get("userFeedback");
+        if (feedback instanceof String s && !s.isBlank()) {
+            text.append("User visual feedback: ").append(s.strip()).append("\n\n");
+        }
+        text.append("Adjust the calibration to address that feedback. ")
+                .append("backYawDeg controls horizontal overlap/gap, backPitchDeg controls the vertical step, ")
+                .append("backRollDeg controls rotational tilt, and lensFovDeg/featherDeg/backGain control the ")
+                .append("blend and exposure. Current calibration and seam diagnostics:\n");
+
+        Map<String, Object> diagnostics = new LinkedHashMap<>();
+        diagnostics.put("calibration", payload.get("calibration"));
+        diagnostics.put("metrics", payload.get("metrics"));
+        text.append(Json.write(diagnostics));
+
+        if (!cfg.sendImages()) {
+            return text.toString();
+        }
+        List<Object> content = new ArrayList<>();
+        content.add(textPart(text.toString()));
+        for (Object image : asList(payload.get("images"))) {
+            content.add(imagePart(image));
+        }
+        return content;
     }
 
     private static Map<String, Object> parsePayload(String json) {

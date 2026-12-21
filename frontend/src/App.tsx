@@ -49,6 +49,13 @@ interface AutoAlignResponse extends Partial<Record<(typeof AUTO_ALIGN_KEYS)[numb
   error?: string;
 }
 
+/** One turn of the natural-language AI seam refinement chat shown in the
+ *  calibration panel. */
+interface AiChatMessage {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
 type SidecarStatus = 'starting' | 'ready' | 'error';
 type ViewMode = 'equirect' | 'overcapture';
 
@@ -96,6 +103,8 @@ export default function App() {
   // --- AI seam calibration (vision model config + auto-align run state) ---
   const [aiConfig, setAiConfig] = useState<AiConfig | null>(null);
   const [autoAligning, setAutoAligning] = useState(false);
+  const [aiChatHistory, setAiChatHistory] = useState<AiChatMessage[]>([]);
+  const [aiPromptInput, setAiPromptInput] = useState('');
 
   // Persist calibration so tuned values survive app restarts.
   useEffect(() => {
@@ -321,15 +330,17 @@ export default function App() {
   };
 
   // --- AI seam auto-alignment: snapshot the seam crops + luma/shift metrics,
-  // send them to the sidecar's /auto-align vision endpoint, and merge the proposed
-  // calibration numbers back into the active params. ---
-  const autoAlignSeam = async () => {
+  // send them (plus any typed feedback and prior chat turns) to the sidecar's
+  // /auto-align vision endpoint, and merge the proposed calibration numbers back
+  // into the active params. ---
+  const autoAlignSeam = async (userFeedback?: string) => {
     if (!apiBaseUrl) {
       setStatusMessage('Sidecar is not running yet.');
       return;
     }
     setAutoAligning(true);
     setStatusMessage('Running AI seam calibration…');
+    const feedback = (userFeedback ?? '').trim();
     try {
       const analysis = await viewportRef.current?.analyzeSeamMetrics();
       if (!analysis) {
@@ -342,6 +353,8 @@ export default function App() {
           calibration,
           metrics: analysis.metrics,
           images: analysis.images,
+          userFeedback: feedback,
+          history: aiChatHistory.map(({ role, text }) => ({ role, content: text })),
         }),
       });
       const data = (await res.json()) as AutoAlignResponse;
@@ -359,6 +372,14 @@ export default function App() {
         }
         return next;
       });
+      // Record this turn in the chat log so the next request can carry it back
+      // to the model as context.
+      setAiChatHistory((prev) => [
+        ...prev,
+        { role: 'user', text: feedback || 'Auto-align seam' },
+        { role: 'assistant', text: data.notes || 'AI seam calibration applied.' },
+      ]);
+      setAiPromptInput('');
       setStatusMessage(data.notes || 'AI seam calibration applied.');
     } catch (e) {
       setStatusMessage(`Auto-align failed: ${e instanceof Error ? e.message : String(e)}`);
@@ -610,6 +631,9 @@ export default function App() {
               aiConfig={aiConfig}
               autoAligning={autoAligning}
               onAutoAlign={autoAlignSeam}
+              aiChatHistory={aiChatHistory}
+              aiPromptInput={aiPromptInput}
+              onPromptChange={setAiPromptInput}
               selectedClip={selectedClip}
             />
           )}
@@ -676,6 +700,9 @@ function CalibrationPanel({
   aiConfig,
   autoAligning,
   onAutoAlign,
+  aiChatHistory,
+  aiPromptInput,
+  onPromptChange,
   selectedClip,
 }: {
   calibration: CalibrationParams;
@@ -684,7 +711,10 @@ function CalibrationPanel({
   onClose: () => void;
   aiConfig: AiConfig | null;
   autoAligning: boolean;
-  onAutoAlign: () => void;
+  onAutoAlign: (userFeedback?: string) => void;
+  aiChatHistory: AiChatMessage[];
+  aiPromptInput: string;
+  onPromptChange: (value: string) => void;
   selectedClip: Clip | null;
 }) {
   return (
@@ -841,13 +871,59 @@ function CalibrationPanel({
           </span>
         </div>
         <button
-          onClick={onAutoAlign}
+          onClick={() => onAutoAlign()}
           disabled={!selectedClip || autoAligning || !aiConfig}
           className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-zinc-800 disabled:text-zinc-500"
         >
           {autoAligning && <Spinner />}
           Auto-Align Seam (AI)
         </button>
+
+        {/* Natural-language seam refinement: scrollable chat log + prompt input */}
+        <div className="max-h-28 overflow-y-auto rounded-lg border border-zinc-800 bg-zinc-900/50 p-2">
+          {aiChatHistory.length === 0 ? (
+            <p className="px-1 py-0.5 text-[10px] italic text-zinc-600">
+              No refinement messages yet.
+            </p>
+          ) : (
+            aiChatHistory.map((msg, index) => (
+              <div key={index} className="px-1 py-0.5 text-[11px] leading-snug">
+                <span
+                  className={`mr-1.5 font-mono text-[9px] font-semibold uppercase tracking-wider ${
+                    msg.role === 'user' ? 'text-blue-400' : 'text-emerald-400'
+                  }`}
+                >
+                  {msg.role === 'user' ? 'You' : 'AI'}
+                </span>
+                <span className="text-zinc-300">{msg.text}</span>
+              </div>
+            ))
+          )}
+        </div>
+        <div className="flex items-center gap-1.5">
+          <input
+            type="text"
+            value={aiPromptInput}
+            onChange={(e) => onPromptChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                onAutoAlign(aiPromptInput);
+              }
+            }}
+            placeholder="e.g. Slight horizontal gap on rock..."
+            disabled={autoAligning}
+            className="min-w-0 flex-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] text-zinc-200 placeholder:text-zinc-600 focus:border-blue-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+          />
+          <button
+            onClick={() => onAutoAlign(aiPromptInput)}
+            disabled={!selectedClip || autoAligning || !aiConfig}
+            className="shrink-0 rounded-lg bg-blue-600 px-3 py-1.5 text-[11px] font-medium text-white transition-colors hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-zinc-800 disabled:text-zinc-500"
+          >
+            Send
+          </button>
+        </div>
+
         <button
           onClick={onReset}
           className="w-full rounded-lg bg-zinc-800 px-4 py-2 text-xs font-medium text-zinc-300 transition-colors hover:bg-zinc-700"
