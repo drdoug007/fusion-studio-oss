@@ -1,0 +1,55 @@
+# --- macOS ---
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# --- JetBrains / IntelliJ IDEA ---
+.idea/
+*.iml
+*.ipr
+*.iws
+out/
+
+# --- Java / Maven / GraalVM Native Image ---
+target/
+*.jar
+*.war
+*.ear
+*.class
+hs_err_pid*
+replay_pid*
+# Compiled GraalVM native-image sidecar binaries copied into Tauri
+src-tauri/binaries/*
+!src-tauri/binaries/.gitkeep
+
+# --- Rust / Tauri ---
+src-tauri/target/
+src-tauri/gen/schemas/
+**/*.rs.bk
+
+# --- Node / Vite / Frontend ---
+node_modules/
+dist/
+dist-ssr/
+*.local
+.vite/
+*.tsbuildinfo
+
+# --- Logs & Environment ---
+logs/
+*.log
+npm-debug.log*
+.env
+.env.*
+!.env.example
+
+# --- GoPro Test Media & Large Video Exports ---
+test-media/
+*.MP4
+*.mp4
+*.LRV
+*.THM
+*.WAV
+
+.vscode/

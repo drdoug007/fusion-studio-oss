@@ -1,0 +1,294 @@
+package com.fusionstudio.sidecar.gpmf;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+
+public final class GpmfExtractor {
+
+    public record Vec3Sample(double timestampSec, float x, float y, float z) {}
+    public record TelemetryData(List<Vec3Sample> gyroRadSec, List<Vec3Sample> accelMps2) {}
+
+    private static final Set<String> CONTAINER_BOXES = Set.of(
+            "moov", "trak", "mdia", "minf", "stbl", "edts", "dinf"
+    );
+
+    public TelemetryData extract(Path mp4File) throws IOException {
+        try (FileChannel channel = FileChannel.open(mp4File, StandardOpenOption.READ)) {
+            long fileSize = channel.size();
+            TrackTable gpmdTrack = findGpmdTrack(channel, 0, fileSize);
+            if (gpmdTrack == null) {
+                throw new IllegalArgumentException("No 'gpmd' telemetry track found in " + mp4File);
+            }
+            return parseAllSamples(channel, gpmdTrack);
+        }
+    }
+
+    // --- 1. ISO BMFF (MP4) Box Walker ---
+
+    private record BoxHeader(String type, long payloadOffset, long totalSize) {}
+
+    private static final class TrackTable {
+        String handlerSubType;
+        long timescale = 1000;
+        long[] chunkOffsets;
+        int[] sampleSizes;
+        int defaultSampleSize;
+        int[] stscFirstChunk;
+        int[] stscSamplesPerChunk;
+        List<Long> sampleDurations = new ArrayList<>();
+    }
+
+    private BoxHeader readBoxHeader(FileChannel ch, long pos, long limit) throws IOException {
+        if (pos + 8 > limit) return null;
+        ByteBuffer hdr = ByteBuffer.allocate(16).order(ByteOrder.BIG_ENDIAN);
+        hdr.limit(8);
+        ch.read(hdr, pos);
+        hdr.flip();
+
+        long size = Integer.toUnsignedLong(hdr.getInt());
+        byte[] typeBytes = new byte[4];
+        hdr.get(typeBytes);
+        String type = new String(typeBytes, StandardCharsets.US_ASCII);
+        long headerLen = 8;
+
+        if (size == 1) {
+            if (pos + 16 > limit) return null;
+            hdr.clear();
+            hdr.limit(8);
+            ch.read(hdr, pos + 8);
+            hdr.flip();
+            size = hdr.getLong();
+            headerLen = 16;
+        } else if (size == 0) {
+            size = limit - pos;
+        }
+        return new BoxHeader(type, pos + headerLen, size);
+    }
+
+    private TrackTable findGpmdTrack(FileChannel ch, long start, long end) throws IOException {
+        long pos = start;
+        while (pos < end) {
+            BoxHeader box = readBoxHeader(ch, pos, end);
+            if (box == null || box.totalSize < 8) break;
+
+            if ("trak".equals(box.type)) {
+                TrackTable candidate = new TrackTable();
+                parseTrackBoxes(ch, box.payloadOffset, pos + box.totalSize, candidate);
+                if ("gpmd".equals(candidate.handlerSubType)) {
+                    return candidate;
+                }
+            } else if (CONTAINER_BOXES.contains(box.type)) {
+                TrackTable found = findGpmdTrack(ch, box.payloadOffset, pos + box.totalSize);
+                if (found != null) return found;
+            }
+            pos += box.totalSize;
+        }
+        return null;
+    }
+
+    private void parseTrackBoxes(FileChannel ch, long start, long end, TrackTable track) throws IOException {
+        long pos = start;
+        while (pos < end) {
+            BoxHeader box = readBoxHeader(ch, pos, end);
+            if (box == null || box.totalSize < 8) break;
+
+            if (CONTAINER_BOXES.contains(box.type)) {
+                parseTrackBoxes(ch, box.payloadOffset, pos + box.totalSize, track);
+            } else {
+                long payloadLen = (pos + box.totalSize) - box.payloadOffset;
+                switch (box.type) {
+                    case "hdlr" -> {
+                        ByteBuffer buf = readPayload(ch, box.payloadOffset, (int) Math.min(payloadLen, 32));
+                        buf.position(8); // version(4) + predefined(4)
+                        byte[] sub = new byte[4];
+                        buf.get(sub);
+                        track.handlerSubType = new String(sub, StandardCharsets.US_ASCII);
+                    }
+                    case "mdhd" -> {
+                        ByteBuffer buf = readPayload(ch, box.payloadOffset, (int) Math.min(payloadLen, 32));
+                        int version = Byte.toUnsignedInt(buf.get());
+                        buf.position(version == 1 ? 20 : 12);
+                        track.timescale = Integer.toUnsignedLong(buf.getInt());
+                    }
+                    case "stts" -> {
+                        ByteBuffer buf = readPayload(ch, box.payloadOffset, (int) payloadLen);
+                        buf.position(4);
+                        int entryCount = buf.getInt();
+                        for (int i = 0; i < entryCount; i++) {
+                            int count = buf.getInt();
+                            long delta = Integer.toUnsignedLong(buf.getInt());
+                            for (int c = 0; c < count; c++) track.sampleDurations.add(delta);
+                        }
+                    }
+                    case "stsc" -> {
+                        ByteBuffer buf = readPayload(ch, box.payloadOffset, (int) payloadLen);
+                        buf.position(4);
+                        int entryCount = buf.getInt();
+                        track.stscFirstChunk = new int[entryCount];
+                        track.stscSamplesPerChunk = new int[entryCount];
+                        for (int i = 0; i < entryCount; i++) {
+                            track.stscFirstChunk[i] = buf.getInt();
+                            track.stscSamplesPerChunk[i] = buf.getInt();
+                            buf.getInt(); // sample_description_index
+                        }
+                    }
+                    case "stsz" -> {
+                        ByteBuffer buf = readPayload(ch, box.payloadOffset, (int) payloadLen);
+                        buf.position(4);
+                        track.defaultSampleSize = buf.getInt();
+                        int sampleCount = buf.getInt();
+                        if (track.defaultSampleSize == 0) {
+                            track.sampleSizes = new int[sampleCount];
+                            for (int i = 0; i < sampleCount; i++) track.sampleSizes[i] = buf.getInt();
+                        }
+                    }
+                    case "stco" -> {
+                        ByteBuffer buf = readPayload(ch, box.payloadOffset, (int) payloadLen);
+                        buf.position(4);
+                        int entryCount = buf.getInt();
+                        track.chunkOffsets = new long[entryCount];
+                        for (int i = 0; i < entryCount; i++) {
+                            track.chunkOffsets[i] = Integer.toUnsignedLong(buf.getInt());
+                        }
+                    }
+                    case "co64" -> {
+                        ByteBuffer buf = readPayload(ch, box.payloadOffset, (int) payloadLen);
+                        buf.position(4);
+                        int entryCount = buf.getInt();
+                        track.chunkOffsets = new long[entryCount];
+                        for (int i = 0; i < entryCount; i++) {
+                            track.chunkOffsets[i] = buf.getLong();
+                        }
+                    }
+                }
+            }
+            pos += box.totalSize;
+        }
+    }
+
+    private ByteBuffer readPayload(FileChannel ch, long offset, int length) throws IOException {
+        ByteBuffer buf = ByteBuffer.allocate(length).order(ByteOrder.BIG_ENDIAN);
+        ch.read(buf, offset);
+        buf.flip();
+        return buf;
+    }
+
+    // --- 2. GPMF KLV Stream Decoder ---
+
+    private TelemetryData parseAllSamples(FileChannel ch, TrackTable track) throws IOException {
+        List<Vec3Sample> gyroOut = new ArrayList<>();
+        List<Vec3Sample> accelOut = new ArrayList<>();
+
+        int sampleIdx = 0;
+        long currentTicks = 0;
+
+        for (int chunkIdx = 0; chunkIdx < track.chunkOffsets.length; chunkIdx++) {
+            int chunkNumber1Based = chunkIdx + 1;
+            int samplesInChunk = getSamplesForChunk(track, chunkNumber1Based);
+            long fileOffset = track.chunkOffsets[chunkIdx];
+
+            for (int s = 0; s < samplesInChunk; s++) {
+                int size = (track.defaultSampleSize != 0)
+                        ? track.defaultSampleSize
+                        : track.sampleSizes[sampleIdx];
+                long durationTicks = (sampleIdx < track.sampleDurations.size())
+                        ? track.sampleDurations.get(sampleIdx)
+                        : 0;
+
+                double startSec = (double) currentTicks / track.timescale;
+                double durSec = (double) durationTicks / track.timescale;
+
+                ByteBuffer payload = readPayload(ch, fileOffset, size);
+                parseGpmfContainer(payload, 0, size, startSec, durSec, new float[]{1f, 1f, 1f}, gyroOut, accelOut);
+
+                fileOffset += size;
+                currentTicks += durationTicks;
+                sampleIdx++;
+            }
+        }
+        return new TelemetryData(gyroOut, accelOut);
+    }
+
+    private int getSamplesForChunk(TrackTable track, int chunk1Based) {
+        if (track.stscFirstChunk == null || track.stscFirstChunk.length == 0) return 1;
+        int spc = track.stscSamplesPerChunk[0];
+        for (int i = 0; i < track.stscFirstChunk.length; i++) {
+            if (chunk1Based >= track.stscFirstChunk[i]) {
+                spc = track.stscSamplesPerChunk[i];
+            } else {
+                break;
+            }
+        }
+        return spc;
+    }
+
+    private void parseGpmfContainer(
+            ByteBuffer buf, int start, int end,
+            double startSec, double durSec, float[] currentScale,
+            List gyroOut, List accelOut) {
+        int pos = start;
+        float[] localScale = currentScale.clone();
+        while (pos + 8 <= end) {
+            byte[] keyBytes = new byte[4];
+            buf.position(pos);
+            buf.get(keyBytes);
+            String key = new String(keyBytes, StandardCharsets.US_ASCII);
+            byte type = buf.get();
+            int structSize = Byte.toUnsignedInt(buf.get());
+            int repeat = Short.toUnsignedInt(buf.getShort());
+            int dataBytes = structSize * repeat;
+            int paddedBytes = (dataBytes + 3) & ~3; // 32-bit alignment
+            int dataStart = pos + 8;
+            if (dataStart + dataBytes > end) break;
+            if (type == 0x00) {
+// Nested container (DEVC, STRM, etc.)
+                parseGpmfContainer(buf, dataStart, dataStart + dataBytes, startSec, durSec, localScale, gyroOut, accelOut);
+            } else if ("SCAL".equals(key)) {
+                localScale = readScaleFactors(buf, dataStart, type, structSize, repeat);
+            } else if ("GYRO".equals(key) && type == 's' && structSize == 6) {
+                readTriplets(buf, dataStart, repeat, startSec, durSec, localScale, gyroOut);
+            } else if ("ACCL".equals(key) && type == 's' && structSize == 6) {
+                readTriplets(buf, dataStart, repeat, startSec, durSec, localScale, accelOut);
+            }
+            pos = dataStart + paddedBytes;
+        }
+    }
+    private float[] readScaleFactors(ByteBuffer buf, int offset, byte type, int structSize, int repeat) {
+        buf.position(offset);
+        int count = (structSize * repeat) / (type == 'l' || type == 'f' ? 4 : 2);
+        float[] raw = new float[Math.max(count, 1)];
+        for (int i = 0; i < count; i++) {
+            raw[i] = switch (type) {
+                case 's' -> buf.getShort();
+                case 'S' -> Short.toUnsignedInt(buf.getShort());
+                case 'l' -> buf.getInt();
+                case 'f' -> buf.getFloat();
+                default -> 1.0f;
+            };
+            if (raw[i] == 0f) raw[i] = 1.0f;
+        }
+        return (raw.length >= 3) ? new float[]{raw[0], raw[1], raw[2]} : new float[]{raw[0], raw[0], raw[0]};
+    }
+    private void readTriplets(
+            ByteBuffer buf, int offset, int repeat,
+            double startSec, double durSec, float[] scale, List out) {
+        buf.position(offset);
+        for (int i = 0; i < repeat; i++) {
+// GoPro Fusion sensor axes: Z, X, Y or Y, X, Z depending on orientation;
+// raw sensor triplet order is stored sequentially as 3x int16
+            float v0 = buf.getShort() / scale[0];
+            float v1 = buf.getShort() / scale[1];
+            float v2 = buf.getShort() / scale[2];
+            double t = startSec + (repeat > 1 ? (durSec * i / repeat) : 0.0);
+            out.add(new Vec3Sample(t, v0, v1, v2));
+        }
+    }
+}

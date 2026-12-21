@@ -1,0 +1,503 @@
+import { useEffect, useRef, useState } from 'react';
+import { Command, type Child } from '@tauri-apps/plugin-shell';
+import { open, save } from '@tauri-apps/plugin-dialog';
+import {
+  FusionViewport,
+  type OrientationSample,
+} from './components/FusionViewport';
+
+/** A paired GPFR/GPBK clip returned by the sidecar's /scan endpoint. */
+interface Clip {
+  id: string;
+  front: string;
+  back: string;
+}
+
+/** Shape of the sidecar's /telemetry response. */
+interface TelemetryResponse {
+  count: number;
+  samples: OrientationSample[];
+}
+
+type SidecarStatus = 'starting' | 'ready' | 'error';
+type ViewMode = 'equirect' | 'overcapture';
+
+export default function App() {
+  // --- Sidecar / API state ---
+  const [apiBaseUrl, setApiBaseUrl] = useState<string | null>(null);
+  const [sidecarStatus, setSidecarStatus] = useState<SidecarStatus>('starting');
+  const [sidecarError, setSidecarError] = useState<string | null>(null);
+
+  // --- Library state ---
+  const [folderPath, setFolderPath] = useState<string | null>(null);
+  const [clips, setClips] = useState<Clip[]>([]);
+  const [selectedClip, setSelectedClip] = useState<Clip | null>(null);
+  const [telemetry, setTelemetry] = useState<OrientationSample[]>([]);
+
+  // --- Toolbar controls ---
+  const [stabilize, setStabilize] = useState(true);
+  const [viewMode, setViewMode] = useState<ViewMode>('equirect');
+
+  // --- Async / UI state ---
+  const [scanning, setScanning] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
+  const childRef = useRef<Child | null>(null);
+
+  // Spawn the Java sidecar and capture its READY:<port> stdout handshake.
+  useEffect(() => {
+    const envPort = import.meta.env.VITE_SIDECAR_PORT;
+    if (envPort) {
+      // Fast dev mode: attach to an already-running sidecar instead of spawning.
+      setApiBaseUrl(`http://127.0.0.1:${envPort}`);
+      setSidecarStatus('ready');
+      return;
+    }
+
+    let cancelled = false;
+    const command = Command.sidecar('binaries/fusion-sidecar');
+
+    command.stdout.on('data', (line: string) => {
+      const match = line.match(/READY:(\d+)/);
+      if (match && !cancelled) {
+        setApiBaseUrl(`http://127.0.0.1:${match[1]}`);
+        setSidecarStatus('ready');
+      }
+    });
+
+    command.on('error', (err: string) => {
+      if (!cancelled) {
+        setSidecarStatus('error');
+        setSidecarError(err);
+      }
+    });
+
+    command
+      .spawn()
+      .then((child) => {
+        if (cancelled) {
+          child.kill();
+        } else {
+          childRef.current = child;
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setSidecarStatus('error');
+          setSidecarError(err instanceof Error ? err.message : String(err));
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      childRef.current?.kill();
+      childRef.current = null;
+    };
+  }, []);
+
+  // --- Sidebar: pick a footage folder and scan it for paired clips ---
+  const selectFolder = async () => {
+    if (!apiBaseUrl) {
+      setStatusMessage('Sidecar is not running yet.');
+      return;
+    }
+    const dir = await open({ directory: true, multiple: false });
+    if (!dir) return; // user cancelled
+    setFolderPath(dir);
+    setScanning(true);
+    try {
+      const res = await fetch(`${apiBaseUrl}/scan?dir=${encodeURIComponent(dir)}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data: Clip[] = await res.json();
+      setClips(data);
+      setSelectedClip(null);
+      setTelemetry([]);
+      setStatusMessage(
+        data.length === 0
+          ? 'No GPFR/GPBK pairs found in this folder.'
+          : `Found ${data.length} clip${data.length === 1 ? '' : 's'}.`,
+      );
+    } catch (e) {
+      setClips([]);
+      setStatusMessage(`Scan failed: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  // --- Select a clip and load its gyro telemetry ---
+  const selectClip = async (clip: Clip) => {
+    setSelectedClip(clip);
+    if (!apiBaseUrl) return;
+    try {
+      const res = await fetch(
+        `${apiBaseUrl}/telemetry?file=${encodeURIComponent(clip.front)}&beta=0.05`,
+      );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data: TelemetryResponse = await res.json();
+      setTelemetry(data.samples ?? []);
+      setStatusMessage(null);
+    } catch (e) {
+      setTelemetry([]);
+      setStatusMessage(
+        `Telemetry load failed: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
+  };
+
+  // --- Export the stitched 360° MP4 via the sidecar's ffmpeg endpoint ---
+  const export360 = async () => {
+    if (!selectedClip || !apiBaseUrl) return;
+    const out = await save({
+      filters: [{ name: 'MP4 Video', extensions: ['mp4'] }],
+      defaultPath: `${selectedClip.id}_360.mp4`,
+    });
+    if (!out) return; // user cancelled
+    setExporting(true);
+    setStatusMessage('Exporting 360° MP4…');
+    try {
+      const params = new URLSearchParams({
+        front: selectedClip.front,
+        back: selectedClip.back,
+        out,
+      });
+      const res = await fetch(`${apiBaseUrl}/export?${params.toString()}`);
+      const data = (await res.json()) as {
+        status?: string;
+        output?: string;
+        error?: string;
+      };
+      if (!res.ok || data.error) {
+        throw new Error(data.error ?? `HTTP ${res.status}`);
+      }
+      setStatusMessage(`Export complete: ${data.output ?? out}`);
+    } catch (e) {
+      setStatusMessage(`Export failed: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const statusDot =
+    sidecarStatus === 'ready'
+      ? 'bg-emerald-500'
+      : sidecarStatus === 'error'
+        ? 'bg-red-500'
+        : 'bg-amber-500';
+
+  const statusText =
+    sidecarStatus === 'ready'
+      ? 'Sidecar connected'
+      : sidecarStatus === 'error'
+        ? `Sidecar error${sidecarError ? `: ${sidecarError}` : ''}`
+        : 'Starting sidecar…';
+
+  return (
+    <div className="flex h-full w-full overflow-hidden bg-zinc-950 text-zinc-100">
+      {/* ================= Sidebar ================= */}
+      <aside className="flex w-80 shrink-0 flex-col border-r border-zinc-800 bg-zinc-950">
+        {/* Header */}
+        <div className="border-b border-zinc-800 px-4 py-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-600 text-lg font-bold text-white">
+              F
+            </div>
+            <div className="min-w-0">
+              <h1 className="truncate text-sm font-semibold leading-tight">
+                FusionStudio
+              </h1>
+              <p className="text-[10px] uppercase tracking-wider text-zinc-500">
+                Open 360° Suite
+              </p>
+            </div>
+          </div>
+          <div className="mt-2.5 flex items-center gap-1.5 text-[11px] text-zinc-400">
+            <span className={`h-2 w-2 shrink-0 rounded-full ${statusDot}`} />
+            <span className="truncate">{statusText}</span>
+          </div>
+        </div>
+
+        {/* Folder picker */}
+        <div className="border-b border-zinc-800 p-4">
+          <button
+            onClick={selectFolder}
+            disabled={scanning || !apiBaseUrl}
+            className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-zinc-800 disabled:text-zinc-500"
+          >
+            {scanning ? (
+              <>
+                <Spinner /> Scanning…
+              </>
+            ) : (
+              <>
+                <FolderIcon /> Select Footage Folder
+              </>
+            )}
+          </button>
+          {folderPath && (
+            <p
+              className="mt-2 truncate text-[11px] text-zinc-500"
+              title={folderPath}
+            >
+              {folderPath}
+            </p>
+          )}
+        </div>
+
+        {/* Clip library */}
+        <div className="flex-1 overflow-y-auto">
+          <div className="sticky top-0 bg-zinc-950 px-4 pb-1.5 pt-3 text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+            Clips ({clips.length})
+          </div>
+          {clips.length === 0 ? (
+            <p className="px-4 py-8 text-center text-xs leading-relaxed text-zinc-600">
+              {apiBaseUrl
+                ? 'No clips found. Select a folder containing GPFR/GPBK pairs.'
+                : 'Waiting for sidecar…'}
+            </p>
+          ) : (
+            <ul className="space-y-1 px-2 pb-3">
+              {clips.map((clip) => {
+                const active = selectedClip?.id === clip.id;
+                return (
+                  <li key={clip.id}>
+                    <button
+                      onClick={() => selectClip(clip)}
+                      className={`w-full rounded-lg px-3 py-2 text-left transition-colors ${
+                        active
+                          ? 'bg-blue-600/20 ring-1 ring-blue-500'
+                          : 'hover:bg-zinc-900'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <FilmIcon />
+                        <span className="truncate text-sm font-medium">
+                          {clip.id}
+                        </span>
+                      </div>
+                      <div
+                        className="mt-0.5 truncate text-[10px] text-zinc-500"
+                        title={clip.front}
+                      >
+                        F: {basename(clip.front)}
+                      </div>
+                      <div
+                        className="truncate text-[10px] text-zinc-500"
+                        title={clip.back}
+                      >
+                        B: {basename(clip.back)}
+                      </div>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+
+        {/* Status / error line */}
+        {statusMessage && (
+          <div className="border-t border-zinc-800 px-4 py-2 text-[11px] leading-snug text-zinc-400">
+            {statusMessage}
+          </div>
+        )}
+      </aside>
+
+      {/* ================= Main ================= */}
+      <main className="flex flex-1 flex-col overflow-hidden">
+        {/* Toolbar */}
+        <div className="flex items-center gap-3 border-b border-zinc-800 bg-zinc-900/60 px-4 py-2.5">
+          {/* Gyro stabilization toggle */}
+          <button
+            onClick={() => setStabilize((s) => !s)}
+            className={`flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+              stabilize
+                ? 'bg-blue-600/20 text-blue-300 ring-1 ring-blue-500'
+                : 'bg-zinc-800 text-zinc-400 hover:bg-zinc-700'
+            }`}
+            title="Toggle gyro stabilization"
+          >
+            <GyroIcon />
+            Gyro Stabilization
+            <span
+              className={`ml-1 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                stabilize ? 'bg-blue-500 text-white' : 'bg-zinc-700 text-zinc-300'
+              }`}
+            >
+              {stabilize ? 'ON' : 'OFF'}
+            </span>
+          </button>
+
+          {/* View mode toggle */}
+          <div className="flex items-center rounded-lg bg-zinc-800 p-0.5">
+            <button
+              onClick={() => setViewMode('equirect')}
+              className={`rounded px-3 py-1 text-xs font-medium transition-colors ${
+                viewMode === 'equirect'
+                  ? 'bg-zinc-700 text-white'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              360° Equirect
+            </button>
+            <button
+              onClick={() => setViewMode('overcapture')}
+              className={`rounded px-3 py-1 text-xs font-medium transition-colors ${
+                viewMode === 'overcapture'
+                  ? 'bg-zinc-700 text-white'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              OverCapture
+            </button>
+          </div>
+
+          <div className="flex-1" />
+
+          {/* Export */}
+          <button
+            onClick={export360}
+            disabled={!selectedClip || exporting}
+            className="flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-medium text-white transition-colors hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-zinc-800 disabled:text-zinc-500"
+          >
+            {exporting ? (
+              <>
+                <Spinner /> Exporting…
+              </>
+            ) : (
+              <>
+                <DownloadIcon /> Export 360° MP4
+              </>
+            )}
+          </button>
+        </div>
+
+        {/* Viewport */}
+        <div className="relative flex-1 overflow-hidden">
+          {selectedClip ? (
+            <FusionViewport
+              frontFilePath={selectedClip.front}
+              backFilePath={selectedClip.back}
+              telemetry={telemetry}
+              stabilize={stabilize}
+              mode={viewMode}
+            />
+          ) : (
+            <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
+              <FilmIcon className="h-10 w-10 text-zinc-700" />
+              <p className="text-sm text-zinc-500">
+                Select a clip from the library to start the 360° preview.
+              </p>
+            </div>
+          )}
+        </div>
+      </main>
+    </div>
+  );
+}
+
+/** Return the last path segment of a file path (handles / and \ separators). */
+function basename(path: string): string {
+  const parts = path.split(/[/\\]/);
+  return parts[parts.length - 1] || path;
+}
+
+// ================= Inline icons (no external icon dependency) =================
+
+function FolderIcon({ className = 'h-4 w-4' }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
+    </svg>
+  );
+}
+
+function FilmIcon({ className = 'h-3.5 w-3.5' }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="2" y="4" width="20" height="16" rx="2" />
+      <path d="M2 9h20M2 15h20M7 4v16M17 4v16" />
+    </svg>
+  );
+}
+
+function GyroIcon({ className = 'h-4 w-4' }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="9" />
+      <ellipse cx="12" cy="12" rx="9" ry="4" />
+      <ellipse cx="12" cy="12" rx="4" ry="9" />
+    </svg>
+  );
+}
+
+function DownloadIcon({ className = 'h-4 w-4' }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 3v12m0 0 4-4m-4 4-4-4" />
+      <path d="M3 17v2a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-2" />
+    </svg>
+  );
+}
+
+function Spinner({ className = 'h-3.5 w-3.5' }: { className?: string }) {
+  return (
+    <svg
+      className={`animate-spin ${className}`}
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+    >
+      <circle
+        className="opacity-25"
+        cx="12"
+        cy="12"
+        r="10"
+        stroke="currentColor"
+        strokeWidth="4"
+      />
+      <path
+        className="opacity-90"
+        fill="currentColor"
+        d="M4 12a8 8 0 0 1 8-8v4a4 4 0 0 0-4 4H4z"
+      />
+    </svg>
+  );
+}
