@@ -269,9 +269,11 @@ public final class GpmfExtractor {
             } else if ("SCAL".equals(key)) {
                 localScale = readScaleFactors(buf, dataStart, type, structSize, repeat);
             } else if ("GYRO".equals(key) && type == 's' && structSize == 6) {
-                readTriplets(buf, dataStart, repeat, startSec, durSec, localScale, gyroOut);
-            } else if ("ACCL".equals(key) && type == 's' && structSize == 6) {
-                readTriplets(buf, dataStart, repeat, startSec, durSec, localScale, accelOut);
+                // GoPro Fusion stores GYRO as 3x int16 (rad/s after SCAL).
+                readTriplets(buf, dataStart, type, repeat, startSec, durSec, localScale, gyroOut);
+            } else if ("ACCL".equals(key) && type == 'f' && structSize == 12) {
+                // GoPro Fusion stores ACCL as 3x float32 (m/s^2 after SCAL).
+                readTriplets(buf, dataStart, type, repeat, startSec, durSec, localScale, accelOut);
             }
             pos = dataStart + paddedBytes;
         }
@@ -293,15 +295,15 @@ public final class GpmfExtractor {
         return (raw.length >= 3) ? new float[]{raw[0], raw[1], raw[2]} : new float[]{raw[0], raw[0], raw[0]};
     }
     private void readTriplets(
-            ByteBuffer buf, int offset, int repeat,
+            ByteBuffer buf, int offset, byte type, int repeat,
             double startSec, double durSec, float[] scale, List out) {
         buf.position(offset);
         for (int i = 0; i < repeat; i++) {
-// GoPro Fusion sensor axes: Z, X, Y or Y, X, Z depending on orientation;
-// raw sensor triplet order is stored sequentially as 3x int16
-            float v0 = buf.getShort() / scale[0];
-            float v1 = buf.getShort() / scale[1];
-            float v2 = buf.getShort() / scale[2];
+            // GoPro Fusion sensor axes: Z, X, Y or Y, X, Z depending on orientation;
+            // GYRO stored as 3x int16, ACCL stored as 3x float32
+            float v0 = (type == 'f' ? buf.getFloat() : buf.getShort()) / scale[0];
+            float v1 = (type == 'f' ? buf.getFloat() : buf.getShort()) / scale[1];
+            float v2 = (type == 'f' ? buf.getFloat() : buf.getShort()) / scale[2];
             double t = startSec + (repeat > 1 ? (durSec * i / repeat) : 0.0);
             out.add(new Vec3Sample(t, v0, v1, v2));
         }
