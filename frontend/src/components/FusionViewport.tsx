@@ -41,15 +41,20 @@ export interface CalibrationParams {
 }
 
 /** Numeric seam diagnostics + crop snapshots returned by analyzeSeamMetrics().
- *  Ratios are the front/back luma means across each vertical stitch seam; the
- *  shift values are the best vertical alignment offset in pixels (searched over
- *  [-12, +12]) for the front vs. back lens columns on either side of the seam. */
+ *  Ratios are the front/back luma means measured within the 4-pixel band adjacent
+ *  to each vertical stitch seam, so wide sky/sand gradients far from the seam
+ *  cannot skew them; the shift values are the best vertical alignment offset in
+ *  pixels (searched over [-12, +12]) for the front vs. back lens columns on
+ *  either side of the seam. The recommended fields convert those measurements
+ *  into the exact physical corrections to apply. */
 export interface SeamAnalysis {
     metrics: {
         leftLumaRatio: number;
         rightLumaRatio: number;
         leftVerticalShiftPx: number;
         rightVerticalShiftPx: number;
+        recommendedBackGain: number;
+        recommendedPitchDeltaDeg: number;
     };
     /** Data URLs for the left-seam and right-seam crops, in that order. */
     images: [string, string];
@@ -59,6 +64,10 @@ export interface SeamAnalysis {
 const SEAM_CROP_PX = 256;
 /** Vertical offsets (in pixels) probed when searching for the best seam alignment. */
 const SEAM_SHIFT_RANGE = 12;
+/** Width (in pixels) of the band on each side of the crop centerline whose luma
+ *  is measured, so that only the pixels actually touching the stitch seam count
+ *  and wide sky/sand gradients far from it cannot skew the ratios. */
+const SEAM_EDGE_BAND_PX = 4;
 
 /** Rec. 601 luma from raw 8-bit RGB, matching the sidecar's perception of
  *  "brightness" so the AI's luma-ratio diagnostics line up with the render. */
@@ -93,35 +102,39 @@ function readSeamCrop(renderer: THREE.WebGLRenderer, uCenter: number, vCenter: n
     return { data: imageData.data, dataUrl: off.toDataURL('image/png') };
 }
 
-/** Mean luma of one half of a seam crop (left or right of the centerline). */
+/** Mean luma of the SEAM_EDGE_BAND_PX-wide column band on one side of a seam
+ *  crop's centerline, i.e. the pixels actually touching the stitch seam. */
 function halfMeanLuma(crop: SeamCrop, side: 'left' | 'right'): number {
     const { data } = crop;
-    const half = SEAM_CROP_PX / 2;
-    const xStart = side === 'left' ? 0 : half;
+    const xStart = side === 'left'
+        ? SEAM_CROP_PX / 2 - SEAM_EDGE_BAND_PX
+        : SEAM_CROP_PX / 2;
     let sum = 0;
     for (let y = 0; y < SEAM_CROP_PX; y++) {
         const rowBase = y * SEAM_CROP_PX * 4;
-        for (let x = xStart; x < xStart + half; x++) {
+        for (let x = xStart; x < xStart + SEAM_EDGE_BAND_PX; x++) {
             sum += lumaAt(data, rowBase + x * 4);
         }
     }
-    return sum / (half * SEAM_CROP_PX);
+    return sum / (SEAM_EDGE_BAND_PX * SEAM_CROP_PX);
 }
 
-/** Mean luma of each row of one half of a seam crop — the 1D vertical profile used
- *  to find the best front/back alignment offset. */
+/** Mean luma of each row within the SEAM_EDGE_BAND_PX-wide column band on one
+ *  side of a seam crop's centerline — the 1D vertical profile used to find the
+ *  best front/back alignment offset from the pixels actually touching the seam. */
 function halfRowProfiles(crop: SeamCrop, side: 'left' | 'right'): Float32Array {
     const { data } = crop;
-    const half = SEAM_CROP_PX / 2;
-    const xStart = side === 'left' ? 0 : half;
+    const xStart = side === 'left'
+        ? SEAM_CROP_PX / 2 - SEAM_EDGE_BAND_PX
+        : SEAM_CROP_PX / 2;
     const profile = new Float32Array(SEAM_CROP_PX);
     for (let y = 0; y < SEAM_CROP_PX; y++) {
         const rowBase = y * SEAM_CROP_PX * 4;
         let sum = 0;
-        for (let x = xStart; x < xStart + half; x++) {
+        for (let x = xStart; x < xStart + SEAM_EDGE_BAND_PX; x++) {
             sum += lumaAt(data, rowBase + x * 4);
         }
-        profile[y] = sum / half;
+        profile[y] = sum / SEAM_EDGE_BAND_PX;
     }
     return profile;
 }
@@ -394,12 +407,27 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
                 halfRowProfiles(rightCrop, 'right'),
             );
 
+            // Physical corrections derived from the seam-band measurements: the
+            // back-lens gain that equalizes the measured front/back luma ratios,
+            // and the pitch offset (in degrees) that cancels the vertical
+            // misalignment between the two lens columns.
+            const recommendedBackGain = Number((
+                calibration.backGain
+                * ((leftFrontMean / Math.max(leftBackMean, 1)) + (rightFrontMean / Math.max(rightBackMean, 1)))
+                * 0.5
+            ).toFixed(2));
+            const recommendedPitchDeltaDeg = Number((
+                ((leftShift - rightShift) * 0.5) * (180 / renderer.domElement.height)
+            ).toFixed(2));
+
             return {
                 metrics: {
                     leftLumaRatio: leftBackMean > 0 ? leftFrontMean / leftBackMean : 0,
                     rightLumaRatio: rightBackMean > 0 ? rightFrontMean / rightBackMean : 0,
                     leftVerticalShiftPx: leftShift,
                     rightVerticalShiftPx: rightShift,
+                    recommendedBackGain,
+                    recommendedPitchDeltaDeg,
                 },
                 images: [leftCrop.dataUrl, rightCrop.dataUrl],
             };
