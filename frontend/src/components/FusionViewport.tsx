@@ -56,9 +56,14 @@ export const DEFAULT_CALIBRATION: CalibrationParams = {
 };
 
 /** Imperative handle exposed by FusionViewport so the parent can read the live
- *  virtual camera (e.g. to snapshot it into a keyframe). */
+ *  virtual camera (e.g. to snapshot it into a keyframe) or bake the camera
+ *  timeline into an export curve. */
 export interface FusionViewportHandle {
     getCurrentCameraState(): CameraState;
+    /** Sample the combined gyro + keyframe camera path at `fps` samples per
+     *  second and return a "t,yawDeg,pitchDeg,rollDeg,fovDeg" CSV for the
+     *  sidecar's /export-overcapture endpoint. */
+    buildOvercaptureCurve(fps?: number): string;
 }
 
 interface FusionViewportProps {
@@ -197,6 +202,38 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
             roll: THREE.MathUtils.radToDeg(camStateRef.current.roll),
             fovDeg: THREE.MathUtils.radToDeg(camStateRef.current.fovRad),
         }),
+        // Bake the gyro-stabilized virtual camera path into a CSV
+        // ("t,yawDeg,pitchDeg,rollDeg,fovDeg" per line) that the sidecar feeds to
+        // ffmpeg's v360@cam sendcmd for 16:9 OverCapture export.
+        buildOvercaptureCurve: (fps = 30): string => {
+            const duration = frontVideoRef.current?.duration ?? 0;
+            if (!Number.isFinite(duration) || duration <= 0) return '';
+            const step = 1 / Math.max(fps, 1);
+            const qGyro = new THREE.Quaternion();
+            const qKey = new THREE.Quaternion();
+            const euler = new THREE.Euler();
+            const lines: string[] = [];
+            for (let t = 0; t <= duration; t += step) {
+                const kf = sampleKeyframes(keyframes, t);
+                qKey.setFromEuler(euler.set(
+                    THREE.MathUtils.degToRad(kf.pitch),
+                    THREE.MathUtils.degToRad(kf.yaw),
+                    THREE.MathUtils.degToRad(kf.roll),
+                    'YXZ',
+                ));
+                // Combined orientation: inverse gyro (leveling) then keyframe move
+                sampleGyroQuaternion(t, qGyro);
+                qGyro.invert();
+                qGyro.multiply(qKey);
+                euler.setFromQuaternion(qGyro, 'YXZ');
+                lines.push(
+                    `${t.toFixed(6)},${THREE.MathUtils.radToDeg(euler.y).toFixed(4)},` +
+                    `${THREE.MathUtils.radToDeg(euler.x).toFixed(4)},${THREE.MathUtils.radToDeg(euler.z).toFixed(4)},` +
+                    `${kf.fovDeg.toFixed(4)}`,
+                );
+            }
+            return lines.join('\n');
+        },
     }));
 
     // Binary search + SLERP quaternion lookup for current video timestamp

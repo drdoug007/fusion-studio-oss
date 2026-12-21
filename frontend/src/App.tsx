@@ -7,6 +7,7 @@ import {
   type CalibrationParams,
   type CameraKeyframe,
   type OrientationSample,
+  type FusionViewportHandle,
 } from './components/FusionViewport';
 
 /** A paired GPFR/GPBK clip returned by the sidecar's /scan endpoint. */
@@ -86,6 +87,7 @@ export default function App() {
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const childRef = useRef<Child | null>(null);
+  const viewportRef = useRef<FusionViewportHandle | null>(null);
 
   // Spawn the Java sidecar and capture its READY:<port> stdout handshake.
   useEffect(() => {
@@ -211,6 +213,48 @@ export default function App() {
         out,
       });
       const res = await fetch(`${apiBaseUrl}/export?${params.toString()}`);
+      const data = (await res.json()) as {
+        status?: string;
+        output?: string;
+        error?: string;
+      };
+      if (!res.ok || data.error) {
+        throw new Error(data.error ?? `HTTP ${res.status}`);
+      }
+      setStatusMessage(`Export complete: ${data.output ?? out}`);
+    } catch (e) {
+      setStatusMessage(`Export failed: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  // --- Export the 16:9 OverCapture reframe via the sidecar's ffmpeg endpoint ---
+  const exportOvercapture = async () => {
+    if (!selectedClip || !apiBaseUrl) return;
+    const out = await save({
+      filters: [{ name: 'MP4 Video', extensions: ['mp4'] }],
+      defaultPath: `${selectedClip.id}_overcapture_16x9.mp4`,
+    });
+    if (!out) return; // user cancelled
+    setExporting(true);
+    setStatusMessage('Exporting 16:9 OverCapture MP4…');
+    try {
+      const curve = viewportRef.current?.buildOvercaptureCurve(30) ?? '';
+      if (!curve) {
+        throw new Error('No video duration available to build the export curve.');
+      }
+      const params = new URLSearchParams({
+        front: selectedClip.front,
+        back: selectedClip.back,
+        out,
+        lensFovDeg: String(calibration.lensFovDeg),
+      });
+      const res = await fetch(`${apiBaseUrl}/export-overcapture?${params.toString()}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/csv' },
+        body: curve,
+      });
       const data = (await res.json()) as {
         status?: string;
         output?: string;
@@ -419,7 +463,7 @@ export default function App() {
 
           {/* Export */}
           <button
-            onClick={export360}
+            onClick={viewMode === 'overcapture' ? exportOvercapture : export360}
             disabled={!selectedClip || exporting}
             className="flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-medium text-white transition-colors hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-zinc-800 disabled:text-zinc-500"
           >
@@ -429,7 +473,8 @@ export default function App() {
               </>
             ) : (
               <>
-                <DownloadIcon /> Export 360° MP4
+                <DownloadIcon />
+                {viewMode === 'overcapture' ? 'Export 16:9 MP4' : 'Export 360° MP4'}
               </>
             )}
           </button>
@@ -440,6 +485,7 @@ export default function App() {
           <div className="relative flex-1 overflow-hidden">
             {selectedClip ? (
               <FusionViewport
+                ref={viewportRef}
                 frontFilePath={selectedClip.front}
                 backFilePath={selectedClip.back}
                 telemetry={telemetry}

@@ -51,6 +51,7 @@ public final class Main {
         server.createContext("/scan", Main::handleScan);
         server.createContext("/telemetry", Main::handleTelemetry);
         server.createContext("/export", Main::handleExport);
+        server.createContext("/export-overcapture", Main::handleExportOvercapture);
 
         server.start();
         int port = server.getAddress().getPort();
@@ -210,6 +211,80 @@ public final class Main {
             }
         } catch (Exception e) {
             sendJson(ex, 500, "{\"error\":\"" + escapeJson(e.getMessage()) + "\"}");
+        }
+    }
+
+    // POST /export-overcapture?front=...&back=...&out=...&lensFovDeg=195
+    // Body: one "timeSec,yawDeg,pitchDeg,rollDeg,fovDeg" line per virtual camera keyframe.
+    private static void handleExportOvercapture(HttpExchange ex) throws IOException {
+        if (handleCorsPreflight(ex)) return;
+        Map<String, String> params = parseQuery(ex.getRequestURI().getRawQuery());
+        String front = params.get("front");
+        String back = params.get("back");
+        String out = params.get("out");
+        String lensFovDeg = params.getOrDefault("lensFovDeg", "195");
+
+        if (front == null || back == null || out == null) {
+            sendJson(ex, 400, "{\"error\":\"Required params: front, back, out\"}");
+            return;
+        }
+
+        String body = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+
+        Path cmdFile = Files.createTempFile("fusion_cmd_", ".txt");
+        try {
+            StringBuilder script = new StringBuilder();
+            for (String line : body.split("\\R")) {
+                String[] parts = line.split(",", -1);
+                if (parts.length < 5) continue;
+                String timeSec = parts[0].trim();
+                String yaw = parts[1].trim();
+                String pitch = parts[2].trim();
+                String roll = parts[3].trim();
+                String fov = parts[4].trim();
+                if (timeSec.isEmpty() || yaw.isEmpty() || pitch.isEmpty() || roll.isEmpty() || fov.isEmpty()) {
+                    continue;
+                }
+                script.append(String.format(
+                                "%s v360@cam yaw %s, v360@cam pitch %s, v360@cam roll %s, v360@cam h_fov %s;",
+                                timeSec, yaw, pitch, roll, fov))
+                        .append('\n');
+            }
+            Files.writeString(cmdFile, script.toString());
+
+            String ffmpegBin = Files.exists(Path.of("/opt/homebrew/bin/ffmpeg")) ? "/opt/homebrew/bin/ffmpeg" : "ffmpeg";
+            List<String> cmd = List.of(
+                    ffmpegBin, "-y",
+                    "-i", front,
+                    "-i", back,
+                    "-filter_complex", "[0:v][1:v]hstack=inputs=2,v360=dfisheye:equirect:ih_fov=" + lensFovDeg + ":iv_fov=" + lensFovDeg
+                            + ",sendcmd=f=" + cmdFile + ",v360@cam=equirect:flat:w=1920:h=1080:h_fov=95[v]",
+                    "-map", "[v]",
+                    "-map", "0:a?",
+                    "-c:v", "hevc_videotoolbox",
+                    "-b:v", "35M",
+                    "-tag:v", "hvc1",
+                    "-c:a", "aac",
+                    "-b:a", "320k",
+                    out
+            );
+
+            Process proc = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+            String log = new String(proc.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            int exit = proc.waitFor();
+            if (exit == 0) {
+                sendJson(ex, 200, "{\"status\":\"completed\",\"output\":\"" + escapeJson(out) + "\"}");
+            } else {
+                sendJson(ex, 500, "{\"error\":\"FFmpeg exited with code " + exit + "\",\"log\":\"" + escapeJson(log) + "\"}");
+            }
+        } catch (Exception e) {
+            sendJson(ex, 500, "{\"error\":\"" + escapeJson(e.getMessage()) + "\"}");
+        } finally {
+            try {
+                Files.deleteIfExists(cmdFile);
+            } catch (IOException ignored) {
+                // best-effort cleanup
+            }
         }
     }
 
