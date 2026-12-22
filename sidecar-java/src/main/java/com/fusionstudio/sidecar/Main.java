@@ -32,6 +32,11 @@ public final class Main {
     // Matches GoPro Fusion naming: GPFR0001.MP4 / GPBK0001.MP4 (or chaptered GF010001 / GB010001)
     private static final Pattern FUSION_PATTERN = Pattern.compile("^(GPFR|GPBK|GF\\d{2}|GB\\d{2})(\\d{4})\\.MP4$", Pattern.CASE_INSENSITIVE);
 
+    // Supported output dimension bounds (pixels) for the 360° and OverCapture
+    // export filters; supplied width/height values outside this range are rejected.
+    private static final int MIN_DIM = 1280;
+    private static final int MAX_DIM = 5760;
+
     public static void main(String[] args) throws Exception {
         // CLI test mode: --dump-gpmf /path/to/GPFR0001.MP4
         if (args.length >= 2 && "--dump-gpmf".equals(args[0])) {
@@ -185,6 +190,7 @@ public final class Main {
     // GET /export?front=...&back=...&out=...&lensFovDeg=195
     // Optional range trimming: startSec / endSec (seconds) trim the output via
     // fast keyframe-accurate input seeking on every input plus an output duration.
+    // Optional resolution: width / height (pixels, default 3840x1920).
     private static void handleExport(HttpExchange ex) throws IOException {
         if (handleCorsPreflight(ex)) return;
         Map<String, String> params = parseQuery(ex.getRequestURI().getRawQuery());
@@ -201,6 +207,13 @@ public final class Main {
             return;
         }
 
+        Integer width = optionalDimension(params, "width", 3840);
+        Integer height = optionalDimension(params, "height", 1920);
+        if (width == null || height == null) {
+            sendJson(ex, 400, "{\"error\":\"Invalid 'width'/'height': must be integers between " + MIN_DIM + " and " + MAX_DIM + "\"}");
+            return;
+        }
+
         String ffmpegBin = Files.exists(Path.of("/opt/homebrew/bin/ffmpeg")) ? "/opt/homebrew/bin/ffmpeg" : "ffmpeg";
         String wavPath = findMatchingWav(back);
         List<String> cmd = new ArrayList<>();
@@ -210,7 +223,7 @@ public final class Main {
         // every input to fast-seek all of them to the same start point.
         addSeekAndInputs(cmd, startSec, front, back, wavPath);
         cmd.add("-filter_complex");
-        cmd.add("[1:v]colorchannelmixer=rr=" + backGain + ":gg=" + backGain + ":bb=" + backGain + "[b];[0:v][b]hstack=inputs=2,v360=dfisheye:equirect:ih_fov=" + lensFovDeg + ":iv_fov=" + lensFovDeg + ":w=3840:h=1920[v]");
+        cmd.add("[1:v]colorchannelmixer=rr=" + backGain + ":gg=" + backGain + ":bb=" + backGain + "[b];[0:v][b]hstack=inputs=2,v360=dfisheye:equirect:ih_fov=" + lensFovDeg + ":iv_fov=" + lensFovDeg + ":w=" + width + ":h=" + height + "[v]");
         cmd.add("-map");
         cmd.add("[v]");
         if (wavPath != null) {
@@ -275,6 +288,7 @@ public final class Main {
 
     // POST /export-overcapture?front=...&back=...&out=...&lensFovDeg=195
     // Body: one "timeSec,yawDeg,pitchDeg,rollDeg,fovDeg" line per virtual camera keyframe.
+    // Optional resolution: width / height (pixels, default 1920x1080).
     private static void handleExportOvercapture(HttpExchange ex) throws IOException {
         if (handleCorsPreflight(ex)) return;
         Map<String, String> params = parseQuery(ex.getRequestURI().getRawQuery());
@@ -289,6 +303,13 @@ public final class Main {
 
         if (front == null || back == null || out == null) {
             sendJson(ex, 400, "{\"error\":\"Required params: front, back, out\"}");
+            return;
+        }
+
+        Integer width = optionalDimension(params, "width", 1920);
+        Integer height = optionalDimension(params, "height", 1080);
+        if (width == null || height == null) {
+            sendJson(ex, 400, "{\"error\":\"Invalid 'width'/'height': must be integers between " + MIN_DIM + " and " + MAX_DIM + "\"}");
             return;
         }
 
@@ -347,7 +368,7 @@ public final class Main {
             cmd.add("-filter_complex");
             cmd.add("[1:v]colorchannelmixer=rr=" + backGain + ":gg=" + backGain + ":bb=" + backGain
                     + "[b];[0:v][b]hstack=inputs=2,v360=dfisheye:equirect:ih_fov=" + lensFovDeg + ":iv_fov=" + lensFovDeg
-                    + ",sendcmd=f=" + cmdFile + ",v360@cam=equirect:flat:w=1920:h=1080:h_fov=95:reset_rot=1[v]");
+                    + ",sendcmd=f=" + cmdFile + ",v360@cam=equirect:flat:w=" + width + ":h=" + height + ":h_fov=95:reset_rot=1[v]");
             cmd.add("-map");
             cmd.add("[v]");
             if (wavPath != null) {
@@ -433,6 +454,22 @@ public final class Main {
         double start = (startSec == null || startSec.isBlank()) ? 0.0 : Double.parseDouble(startSec);
         cmd.add("-t");
         cmd.add(String.format("%.3f", Double.parseDouble(endSec) - start));
+    }
+
+    // Reads an optional "width"/"height" query param, falling back to the given
+    // default when absent. Returns null when a supplied value is not an integer
+    // within [MIN_DIM, MAX_DIM], so callers can reply with a 400.
+    private static Integer optionalDimension(Map<String, String> params, String key, int fallback) {
+        String raw = params.get(key);
+        if (raw == null || raw.isBlank()) {
+            return fallback;
+        }
+        try {
+            int dim = Integer.parseInt(raw.trim());
+            return (dim >= MIN_DIM && dim <= MAX_DIM) ? dim : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     // ================= AI seam calibration =================

@@ -60,6 +60,28 @@ interface AiChatMessage {
 type SidecarStatus = 'starting' | 'ready' | 'error';
 type ViewMode = 'equirect' | 'overcapture';
 
+/** One selectable export resolution and its toolbar label. */
+interface ResolutionPreset {
+  label: string;
+  width: number;
+  height: number;
+}
+
+/** Resolution presets per view mode. Equirect 360 output is 2:1; OverCapture
+ *  reframes are 16:9. Each mode keeps its own selected preset. */
+const RESOLUTION_PRESETS: Record<ViewMode, ResolutionPreset[]> = {
+  equirect: [
+    { label: '5.2K (5120×2560)', width: 5120, height: 2560 },
+    { label: '4K (3840×1920)', width: 3840, height: 1920 },
+    { label: '2.7K (2720×1360)', width: 2720, height: 1360 },
+  ],
+  overcapture: [
+    { label: '4K (3840×2160)', width: 3840, height: 2160 },
+    { label: '1440p (2560×1440)', width: 2560, height: 1440 },
+    { label: '1080p (1920×1080)', width: 1920, height: 1080 },
+  ],
+};
+
 const CALIBRATION_STORAGE_KEY = 'fusionstudio.calibration.v1';
 
 /** Load persisted calibration from localStorage, merging over defaults so
@@ -97,6 +119,12 @@ export default function App() {
   // --- Toolbar controls ---
   const [stabilize, setStabilize] = useState(true);
   const [viewMode, setViewMode] = useState<ViewMode>('equirect');
+
+  // --- Export resolution (per view mode; each mode keeps its own selection) ---
+  const [resolutions, setResolutions] = useState<Record<ViewMode, { width: number; height: number }>>({
+    equirect: { width: 3840, height: 1920 },
+    overcapture: { width: 1920, height: 1080 },
+  });
 
   // --- Stitch calibration (lens/feather/extrinsic/projection params) ---
   const [calibrationOpen, setCalibrationOpen] = useState(false);
@@ -277,6 +305,8 @@ export default function App() {
         out,
         lensFovDeg: String(calibration.lensFovDeg),
         backGain: String(calibration.backGain),
+        width: String(resolutions.equirect.width),
+        height: String(resolutions.equirect.height),
       });
       // Forward the in/out trim range only when it actually narrows the clip.
       if (trimRange.start > 0) {
@@ -323,6 +353,8 @@ export default function App() {
         out,
         lensFovDeg: String(calibration.lensFovDeg),
         backGain: String(calibration.backGain),
+        width: String(resolutions.overcapture.width),
+        height: String(resolutions.overcapture.height),
       });
       // Forward the in/out trim range only when it actually narrows the clip.
       if (trimRange.start > 0) {
@@ -600,6 +632,24 @@ export default function App() {
           </button>
 
           <div className="flex-1" />
+
+          {/* Export resolution */}
+          <select
+            value={`${resolutions[viewMode].width}x${resolutions[viewMode].height}`}
+            disabled={!selectedClip || exporting}
+            onChange={(e) => {
+              const [w, h] = e.target.value.split('x').map(Number);
+              setResolutions((prev) => ({ ...prev, [viewMode]: { width: w, height: h } }));
+            }}
+            title="Export resolution"
+            className="rounded-lg bg-zinc-800 px-2.5 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:bg-zinc-700 disabled:cursor-not-allowed disabled:text-zinc-500"
+          >
+            {RESOLUTION_PRESETS[viewMode].map((p) => (
+              <option key={`${p.width}x${p.height}`} value={`${p.width}x${p.height}`}>
+                {p.label}
+              </option>
+            ))}
+          </select>
 
           {/* Export */}
           <button
