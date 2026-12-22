@@ -108,40 +108,44 @@ public final class Main {
             boolean needBack = !Files.exists(backProxy) || Files.size(backProxy) == 0;
 
             if (needFront || needBack) {
-                Files.createDirectories(dir);  // throws if creation fails (disk full, permissions, etc.)
-                List<String> cmd = new ArrayList<>();
-                cmd.add("ffmpeg");
-                cmd.add("-y");
-                cmd.add("-i");
-                cmd.add(front);
-                cmd.add("-vf");
-                cmd.add("scale=1024:1024");
-                cmd.add("-pix_fmt");
-                cmd.add("yuv420p");
-                cmd.add("-c:v");
-                cmd.add("hevc_videotoolbox");
-                cmd.add("-b:v");
-                cmd.add("6M");
-                cmd.add("-tag:v");
-                cmd.add("hvc1");
-                cmd.add("-an");
-                cmd.add("-c:a");
-                cmd.add("aac");
-                cmd.add("-b:a");
-                cmd.add("128k");
+                Files.createDirectories(dir);
+                String ffmpegBin = Files.exists(Path.of("/opt/homebrew/bin/ffmpeg")) ? "/opt/homebrew/bin/ffmpeg" : "ffmpeg";
+                Process pFront = null;
+                Process pBack = null;
                 if (needFront) {
-                    cmd.add(frontProxy.toString());
+                    pFront = new ProcessBuilder(
+                            ffmpegBin, "-y", "-i", front,
+                            "-vf", "scale=1024:1024", "-pix_fmt", "yuv420p",
+                            "-c:v", "hevc_videotoolbox", "-b:v", "6M", "-tag:v", "hvc1",
+                            "-c:a", "aac", "-b:a", "128k",
+                            frontProxy.toString()
+                    ).redirectErrorStream(true).start();
                 }
                 if (needBack) {
-                    cmd.add(backProxy.toString());
+                    pBack = new ProcessBuilder(
+                            ffmpegBin, "-y", "-i", back,
+                            "-vf", "scale=1024:1024", "-pix_fmt", "yuv420p",
+                            "-c:v", "hevc_videotoolbox", "-b:v", "6M", "-tag:v", "hvc1",
+                            "-an",
+                            backProxy.toString()
+                    ).redirectErrorStream(true).start();
                 }
-                Process process = new ProcessBuilder(cmd).start();
-                int exitCode = process.waitFor();
-                if (exitCode != 0) {
-                    sendJson(ex, 500, "{\"error\":\"ffmpeg proxy generation failed\"}");
-                    return;
+                if (pFront != null) {
+                    pFront.getInputStream().readAllBytes();
+                    if (pFront.waitFor() != 0) {
+                        sendJson(ex, 500, "{\"error\":\"ffmpeg front proxy failed\"}");
+                        return;
+                    }
+                }
+                if (pBack != null) {
+                    pBack.getInputStream().readAllBytes();
+                    if (pBack.waitFor() != 0) {
+                        sendJson(ex, 500, "{\"error\":\"ffmpeg back proxy failed\"}");
+                        return;
+                    }
                 }
             }
+
 
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("front", frontProxy.toString());

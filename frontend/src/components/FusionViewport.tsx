@@ -373,6 +373,7 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
     modeRef.current = mode;
     const lastTimeRef = useRef(-1);
 
+
     useImperativeHandle(ref, () => ({
         getCurrentCameraState: (): CameraState => ({
             yaw: THREE.MathUtils.radToDeg(camStateRef.current.yaw),
@@ -518,6 +519,8 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
         return out.slerpQuaternions(qa, qb, alpha);
     };
 
+
+
     // Initialize Three.js WebGL/Shader pipeline
     useEffect(() => {
         const container = containerRef.current;
@@ -554,7 +557,7 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
             v.muted = true;
             v.preload = 'auto';
         });
-        frontVid.muted = false;
+        frontVid.muted = true;
 
         const frontTex = new THREE.VideoTexture(frontVid);
         const backTex = new THREE.VideoTexture(backVid);
@@ -610,6 +613,10 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
             // Keep GPBK synced without repeatedly resetting the decoder while seeking
             if (!frontVid.paused && !backVid.seeking && Math.abs(frontVid.currentTime - backVid.currentTime) > 0.25) {
                 backVid.currentTime = frontVid.currentTime;
+            }
+
+            if (frontVid.videoWidth > 0 && frontVid.videoHeight > 0) {
+                material.uniforms.uTexAspect.value = frontVid.videoWidth / frontVid.videoHeight;
             }
 
             sampleGyroQuaternion(frontVid.currentTime, tempQuat);
@@ -733,6 +740,7 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
         const b = backVideoRef.current;
         if (!f || !b) return;
         if (f.paused) {
+            f.muted = false;
             b.currentTime = f.currentTime;
             await Promise.all([f.play(), b.play()]);
             setIsPlaying(true);
@@ -819,20 +827,36 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
             />
 
             {/* Floating front/back lens preview strip */}
+            {/* Floating front/back lens preview strip */}
             <div className={`absolute top-3 left-3 z-20 flex gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950/90 p-1.5 shadow-lg ${showSources ? '' : 'opacity-0 pointer-events-none w-4 h-4'}`}>
                 <div className="relative shrink-0">
-                    <video ref={frontVideoRef} className="block w-28 h-28 object-cover rounded" />
+                    <video
+                        ref={frontVideoRef}
+                        className="block w-28 h-28 object-cover rounded"
+                        onError={(e) => {
+                            const err = e.currentTarget.error;
+                            console.error('Front video load error:', err);
+                        }}
+                    />
                     <span className="absolute left-1 top-1 rounded bg-black/70 px-1.5 py-px text-xs font-semibold tracking-wider text-zinc-300">
                         FRONT
                     </span>
                 </div>
                 <div className="relative shrink-0">
-                    <video ref={backVideoRef} className="block w-28 h-28 object-cover rounded" />
+                    <video
+                        ref={backVideoRef}
+                        className="block w-28 h-28 object-cover rounded"
+                        onError={(e) => {
+                            const err = e.currentTarget.error;
+                            console.error('Back video load error:', err);
+                        }}
+                    />
                     <span className="absolute left-1 top-1 rounded bg-black/70 px-1.5 py-px text-xs font-semibold tracking-wider text-zinc-300">
                         BACK
                     </span>
                 </div>
             </div>
+
 
             <div className="absolute bottom-4 left-4 right-4 flex items-center gap-4 bg-zinc-900/85 backdrop-blur px-4 py-2.5 rounded-lg border border-zinc-800 text-white text-sm">
                 <button
