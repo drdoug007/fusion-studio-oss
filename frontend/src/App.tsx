@@ -269,6 +269,8 @@ export default function App() {
         front: selectedClip.front,
         back: selectedClip.back,
         out,
+        lensFovDeg: String(calibration.lensFovDeg),
+        backGain: String(calibration.backGain)
       });
       const res = await fetch(`${apiBaseUrl}/export?${params.toString()}`);
       const data = (await res.json()) as {
@@ -307,6 +309,7 @@ export default function App() {
         back: selectedClip.back,
         out,
         lensFovDeg: String(calibration.lensFovDeg),
+        backGain: String(calibration.backGain)
       });
       const res = await fetch(`${apiBaseUrl}/export-overcapture?${params.toString()}`, {
         method: 'POST',

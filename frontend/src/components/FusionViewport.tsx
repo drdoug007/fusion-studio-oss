@@ -345,21 +345,25 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
             const lines: string[] = [];
             for (let t = 0; t <= duration; t += step) {
                 const kf = sampleKeyframes(keyframes, t);
-                qKey.setFromEuler(euler.set(
-                    THREE.MathUtils.degToRad(kf.pitch),
-                    THREE.MathUtils.degToRad(kf.yaw),
-                    THREE.MathUtils.degToRad(kf.roll),
-                    'YXZ',
-                ));
-                // Combined orientation: inverse gyro (leveling) then keyframe move
+                qKey.setFromEuler(
+                    euler.set(
+                        THREE.MathUtils.degToRad(kf.pitch),
+                        THREE.MathUtils.degToRad(kf.yaw),
+                        THREE.MathUtils.degToRad(kf.roll),
+                        'YXZ',
+                    ),
+                );
+                // Match shader: rotateByQuatInv(eulerToMat3(uCamEuler) * rayCam, uGyroQuat)
                 sampleGyroQuaternion(t, qGyro);
-                qGyro.invert();
-                qGyro.multiply(qKey);
+                qGyro.invert().multiply(qKey);
                 euler.setFromQuaternion(qGyro, 'YXZ');
+
+                // Negate yaw & pitch to match FFmpeg v360 camera look-direction convention
+                const yawDeg = -THREE.MathUtils.radToDeg(euler.y);
+                const pitchDeg = -THREE.MathUtils.radToDeg(euler.x);
+                const rollDeg = THREE.MathUtils.radToDeg(euler.z);
                 lines.push(
-                    `${t.toFixed(6)},${THREE.MathUtils.radToDeg(euler.y).toFixed(4)},` +
-                    `${THREE.MathUtils.radToDeg(euler.x).toFixed(4)},${THREE.MathUtils.radToDeg(euler.z).toFixed(4)},` +
-                    `${kf.fovDeg.toFixed(4)}`,
+                    `${t.toFixed(6)},${yawDeg.toFixed(4)},${pitchDeg.toFixed(4)},${rollDeg.toFixed(4)},${kf.fovDeg.toFixed(4)}`,
                 );
             }
             return lines.join('\n');

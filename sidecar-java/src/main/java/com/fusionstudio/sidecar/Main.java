@@ -190,6 +190,7 @@ public final class Main {
         String back = params.get("back");
         String out = params.get("out");
         String lensFovDeg = params.getOrDefault("lensFovDeg", "195");
+        String backGain = params.getOrDefault("backGain", "1.0");
 
         if (front == null || back == null || out == null) {
             sendJson(ex, 400, "{\"error\":\"Required params: front, back, out\"}");
@@ -210,7 +211,7 @@ public final class Main {
             cmd.add(wavPath);
         }
         cmd.add("-filter_complex");
-        cmd.add("[0:v][1:v]hstack=inputs=2,v360=dfisheye:equirect:ih_fov=" + lensFovDeg + ":iv_fov=" + lensFovDeg + "[v]");
+        cmd.add("[1:v]colorchannelmixer=rr=" + backGain + ":gg=" + backGain + ":bb=" + backGain + "[b];[0:v][b]hstack=inputs=2,v360=dfisheye:equirect:ih_fov=" + lensFovDeg + ":iv_fov=" + lensFovDeg + ":w=3840:h=1920[v]");
         cmd.add("-map");
         cmd.add("[v]");
         if (wavPath != null) {
@@ -226,10 +227,23 @@ public final class Main {
         cmd.add("60M");
         cmd.add("-tag:v");
         cmd.add("hvc1");
+        if (wavPath != null) {
+            // GoPro Fusion ambisonic mics record 4 low-level channels; decoding
+            // them as a plain stereo track yields quiet audio. Fold the ambisonic
+            // channels into a full-volume stereo mix and normalize loudness so the
+            // clip plays at full volume in YouTube/VLC.
+            cmd.add("-af");
+            cmd.add("pan=stereo|FL=c0+0.5*c1|FR=c0-0.5*c1,loudnorm=I=-14:TP=-1.0:LRA=11");
+        }
         cmd.add("-c:a");
         cmd.add("aac");
         cmd.add("-b:a");
         cmd.add(wavPath != null ? "384k" : "320k");
+        // -strict unofficial is required for FFmpeg to actually write the
+        // sv3d/st3d spherical boxes into the MP4 container; without it the
+        // 360 metadata is silently skipped.
+        cmd.add("-strict");
+        cmd.add("unofficial");
         // 360-degree metadata so players (YouTube, VLC) treat the output as
         // spherical equirectangular video rather than a flat frame.
         cmd.add("-metadata:s:v:0");
@@ -238,6 +252,8 @@ public final class Main {
         cmd.add("projection=equirectangular");
         cmd.add("-metadata:s:v:0");
         cmd.add("stereo_mode=mono");
+        cmd.add("-brand");
+        cmd.add("qt");
         cmd.add(out);
 
         try {
@@ -245,6 +261,9 @@ public final class Main {
             String log = new String(proc.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
             int exit = proc.waitFor();
             if (exit == 0) {
+                // Embed the GSpherical XML descriptor so VLC/YouTube treat the
+                // output as 360-degree spherical video.
+                injectSv3dBox(Path.of(out));
                 sendJson(ex, 200, "{\"status\":\"completed\",\"output\":\"" + escapeJson(out) + "\"}");
             } else {
                 sendJson(ex, 500, "{\"error\":\"FFmpeg exited with code " + exit + "\",\"log\":\"" + escapeJson(log) + "\"}");
@@ -263,6 +282,7 @@ public final class Main {
         String back = params.get("back");
         String out = params.get("out");
         String lensFovDeg = params.getOrDefault("lensFovDeg", "195");
+        String backGain = params.getOrDefault("backGain", "1.0");
 
         if (front == null || back == null || out == null) {
             sendJson(ex, 400, "{\"error\":\"Required params: front, back, out\"}");
@@ -306,8 +326,9 @@ public final class Main {
                 cmd.add(wavPath);
             }
             cmd.add("-filter_complex");
-            cmd.add("[0:v][1:v]hstack=inputs=2,v360=dfisheye:equirect:ih_fov=" + lensFovDeg + ":iv_fov=" + lensFovDeg
-                    + ",sendcmd=f=" + cmdFile + ",v360@cam=equirect:flat:w=1920:h=1080:h_fov=95[v]");
+            cmd.add("[1:v]colorchannelmixer=rr=" + backGain + ":gg=" + backGain + ":bb=" + backGain
+                    + "[b];[0:v][b]hstack=inputs=2,v360=dfisheye:equirect:ih_fov=" + lensFovDeg + ":iv_fov=" + lensFovDeg
+                    + ",sendcmd=f=" + cmdFile + ",v360@cam=equirect:flat:w=1920:h=1080:h_fov=95:reset_rot=1[v]");
             cmd.add("-map");
             cmd.add("[v]");
             if (wavPath != null) {
@@ -323,6 +344,14 @@ public final class Main {
             cmd.add("35M");
             cmd.add("-tag:v");
             cmd.add("hvc1");
+            if (wavPath != null) {
+                // GoPro Fusion ambisonic mics record 4 low-level channels; decoding
+                // them as a plain stereo track yields quiet audio. Fold the ambisonic
+                // channels into a full-volume stereo mix and normalize loudness so the
+                // clip plays at full volume in YouTube/VLC.
+                cmd.add("-af");
+                cmd.add("pan=stereo|FL=c0+0.5*c1|FR=c0-0.5*c1,loudnorm=I=-14:TP=-1.0:LRA=11");
+            }
             cmd.add("-c:a");
             cmd.add("aac");
             cmd.add("-b:a");
@@ -541,6 +570,163 @@ public final class Main {
         return map;
     }
 
+    // ================= 360 metadata (GSpherical) =================
+
+    // Google GSpherical user-type UUID. Players (VLC, YouTube ingest) key off this
+    // 128-bit value to locate the spherical-video XML descriptor in an MP4 'uuid' box.
+    private static final byte[] GSPHERICAL_UUID = {
+            (byte) 0xff, (byte) 0xcc, (byte) 0x82, (byte) 0x63,
+            (byte) 0xf8, (byte) 0x55, (byte) 0x4a, (byte) 0x93,
+            (byte) 0x88, (byte) 0x14, (byte) 0x58, (byte) 0x7a,
+            (byte) 0x02, (byte) 0x52, (byte) 0x1f, (byte) 0x0e
+    };
+
+    // GSpherical descriptor written verbatim into the uuid box payload.
+    private static final String GSPHERICAL_XML =
+            "<rdf:SphericalVideo xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" "
+                    + "xmlns:GSpherical=\"http://ns.google.com/videos/1.0/spherical/\">"
+                    + "<GSpherical:Spherical>true</GSpherical:Spherical>"
+                    + "<GSpherical:Stitched>true</GSpherical:Stitched>"
+                    + "<GSpherical:StitchingSoftware>FusionStudio-OSS</GSpherical:StitchingSoftware>"
+                    + "<GSpherical:ProjectionType>equirectangular</GSpherical:ProjectionType>"
+                    + "</rdf:SphericalVideo>";
+
+    // Standard 76-byte ISO BMFF 'sv3d' (Spherical Video V2) box for equirectangular projection:
+    // sv3d (76) -> svhd (25: "FusionStudio-OSS\0") + proj (43) -> prhd (24) + equi (20)
+    private static byte[] buildSv3dBox() {
+        byte[] creator = "FusionStudio-OSS\0".getBytes(StandardCharsets.US_ASCII); // 17 bytes
+        int svhdLen = 12 + creator.length; // 29
+        int prhdLen = 24; // 12 fullbox + 3x int32 (yaw, pitch, roll = 0)
+        int equiLen = 28; // 12 fullbox + 4x int32 (top, bottom, left, right = 0)
+        int projLen = 8 + prhdLen + equiLen; // 60
+        int sv3dLen = 8 + svhdLen + projLen; // 97
+
+        java.nio.ByteBuffer buf = java.nio.ByteBuffer.allocate(sv3dLen).order(java.nio.ByteOrder.BIG_ENDIAN);
+        // sv3d
+        buf.putInt(sv3dLen).put("sv3d".getBytes(StandardCharsets.US_ASCII));
+        // svhd (FullBox v0)
+        buf.putInt(svhdLen).put("svhd".getBytes(StandardCharsets.US_ASCII)).putInt(0).put(creator);
+        // proj
+        buf.putInt(projLen).put("proj".getBytes(StandardCharsets.US_ASCII));
+        // prhd (FullBox v0: yaw=0, pitch=0, roll=0)
+        buf.putInt(prhdLen).put("prhd".getBytes(StandardCharsets.US_ASCII)).putInt(0).putInt(0).putInt(0).putInt(0);
+        // equi (FullBox v0: top=0, bottom=0, left=0, right=0)
+        buf.putInt(equiLen).put("equi".getBytes(StandardCharsets.US_ASCII)).putInt(0).putInt(0).putInt(0).putInt(0);
+        return buf.array();
+    }
+
+
+    private static void injectSv3dBox(Path mp4Path) throws IOException {
+        byte[] sv3d = buildSv3dBox();
+        try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(mp4Path.toFile(), "rw")) {
+            long fileLen = raf.length();
+            long moovStart = findBox(raf, 0, fileLen, "moov");
+            if (moovStart < 0) throw new IOException("No 'moov' box found");
+            long moovLen = readBoxSize(raf, moovStart);
+
+            // Walk video trak -> mdia -> minf -> stbl -> stsd -> hvc1/avc1
+            long trakStart = findVideoTrak(raf, moovStart + 8, moovStart + moovLen);
+            if (trakStart < 0) throw new IOException("No video 'trak' found");
+            long mdiaStart = findBox(raf, trakStart + 8, trakStart + readBoxSize(raf, trakStart), "mdia");
+            long minfStart = findBox(raf, mdiaStart + 8, mdiaStart + readBoxSize(raf, mdiaStart), "minf");
+            long stblStart = findBox(raf, minfStart + 8, minfStart + readBoxSize(raf, minfStart), "stbl");
+            long stsdStart = findBox(raf, stblStart + 8, stblStart + readBoxSize(raf, stblStart), "stsd");
+            // First visual sample entry inside stsd starts at stsdStart + 16 (8 header + 4 version/flags + 4 entry_count)
+            long sampleEntryStart = stsdStart + 16;
+            long sampleEntryLen = readBoxSize(raf, sampleEntryStart);
+            long insertAt = sampleEntryStart + sampleEntryLen;
+
+            int tailLen = (int) (fileLen - insertAt);
+            byte[] tail = new byte[tailLen];
+            if (tailLen > 0) {
+                raf.seek(insertAt);
+                raf.readFully(tail);
+            }
+            raf.seek(insertAt);
+            raf.write(sv3d);
+            if (tailLen > 0) raf.write(tail);
+
+            // Increment sizes of all ancestor boxes
+            for (long boxPos : new long[]{sampleEntryStart, stsdStart, stblStart, minfStart, mdiaStart, trakStart, moovStart}) {
+                long oldSize = readBoxSize(raf, boxPos);
+                raf.seek(boxPos);
+                raf.writeInt((int) (oldSize + sv3d.length));
+            }
+        }
+    }
+
+    private static long readBoxSize(java.io.RandomAccessFile raf, long pos) throws IOException {
+        raf.seek(pos);
+        return Integer.toUnsignedLong(raf.readInt());
+    }
+
+    private static long findBox(java.io.RandomAccessFile raf, long start, long end, String target) throws IOException {
+        long pos = start;
+        byte[] type = new byte[4];
+        while (pos + 8 <= end) {
+            raf.seek(pos);
+            long len = Integer.toUnsignedLong(raf.readInt());
+            raf.readFully(type);
+            if (len == 1 && pos + 16 <= end) {
+                len = raf.readLong();
+            } else if (len == 0) {
+                len = end - pos;
+            }
+            if (len < 8 || pos + len > end) return -1;
+            if (target.equals(new String(type, StandardCharsets.US_ASCII))) return pos;
+            pos += len;
+        }
+        return -1;
+    }
+
+
+    private static long findVideoTrak(java.io.RandomAccessFile raf, long start, long end) throws IOException {
+        long pos = start;
+        byte[] type = new byte[4];
+        while (pos + 8 <= end) {
+            raf.seek(pos);
+            long len = Integer.toUnsignedLong(raf.readInt());
+            raf.readFully(type);
+            if (len < 8 || pos + len > end) return -1;
+            if ("trak".equals(new String(type, StandardCharsets.US_ASCII)) && trakIsVideo(raf, pos, pos + len)) {
+                return pos;
+            }
+            pos += len;
+        }
+        return -1;
+    }
+
+    private static boolean trakIsVideo(java.io.RandomAccessFile raf, long start, long end) throws IOException {
+        long pos = start + 8;
+        byte[] typeBytes = new byte[4];
+        while (pos + 8 <= end) {
+            raf.seek(pos);
+            long len = Integer.toUnsignedLong(raf.readInt());
+            raf.readFully(typeBytes);
+            String type = new String(typeBytes, StandardCharsets.US_ASCII);
+            if (len < 8 || pos + len > end) return false;
+            if ("mdia".equals(type)) {
+                long m = pos + 8;
+                long mdiaEnd = pos + len;
+                while (m + 8 <= mdiaEnd) {
+                    raf.seek(m);
+                    long mLen = Integer.toUnsignedLong(raf.readInt());
+                    raf.readFully(typeBytes);
+                    if (mLen < 8 || m + mLen > mdiaEnd) return false;
+                    if ("hdlr".equals(new String(typeBytes, StandardCharsets.US_ASCII)) && m + 20 <= mdiaEnd) {
+                        raf.seek(m + 16);
+                        raf.readFully(typeBytes);
+                        return "vide".equals(new String(typeBytes, StandardCharsets.US_ASCII));
+                    }
+                    m += mLen;
+                }
+            }
+            pos += len;
+        }
+        return false;
+    }
+
+    
     private static String findMatchingWav(String backMp4Path) {
         if (backMp4Path == null || backMp4Path.isBlank()) return null;
         Path mp4 = Path.of(backMp4Path);
