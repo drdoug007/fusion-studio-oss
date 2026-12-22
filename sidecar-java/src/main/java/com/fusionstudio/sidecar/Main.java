@@ -23,6 +23,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.security.MessageDigest;
 import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -63,6 +64,7 @@ public final class Main {
         server.createContext("/export-overcapture", Main::handleExportOvercapture);
         server.createContext("/ai-config", Main::handleAiConfig);
         server.createContext("/auto-align", Main::handleAutoAlign);
+        server.createContext("/proxy", Main::handleProxy);
 
         server.start();
         int port = server.getAddress().getPort();
@@ -74,6 +76,80 @@ public final class Main {
     private static void handleHealth(HttpExchange ex) throws IOException {
         if (handleCorsPreflight(ex)) return;
         sendJson(ex, 200, "{\"status\":\"ok\",\"java\":\"" + Runtime.version() + "\"}");
+    }
+
+    // GET /proxy?front=/path/to/GPFR0001.MP4&back=/path/to/GPBK0001.MP4
+    private static void handleProxy(HttpExchange ex) throws IOException {
+        if (handleCorsPreflight(ex)) return;
+        Map<String, String> params = parseQuery(ex.getRequestURI().getRawQuery());
+        String front = params.get("front");
+        String back = params.get("back");
+
+        if (front == null || back == null) {
+            sendJson(ex, 400, "{\"error\":\"Missing 'front' or 'back' query parameter\"}");
+            return;
+        }
+
+        try {
+            // Hash the pair from + back to get a deterministic proxy directory name
+            String key = front + "|" + back;
+            byte[] hashBytes = MessageDigest.getInstance("SHA-256").digest(key.getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder();
+            for (int i = 0; i < 6; i++) {
+                hex.append(String.format("%02x", hashBytes[i]));
+            }
+            String hash = hex.toString();
+            Path dir = Path.of(System.getProperty("java.io.tmpdir"), "fusion_proxies", hash);
+            Path frontProxy = dir.resolve("front.mp4");
+            Path backProxy = dir.resolve("back.mp4");
+
+            // Both proxies must exist and be non-empty
+            boolean needFront = !Files.exists(frontProxy) || Files.size(frontProxy) == 0;
+            boolean needBack = !Files.exists(backProxy) || Files.size(backProxy) == 0;
+
+            if (needFront || needBack) {
+                Files.createDirectories(dir);  // throws if creation fails (disk full, permissions, etc.)
+                List<String> cmd = new ArrayList<>();
+                cmd.add("ffmpeg");
+                cmd.add("-y");
+                cmd.add("-i");
+                cmd.add(front);
+                cmd.add("-vf");
+                cmd.add("scale=1024:1024");
+                cmd.add("-pix_fmt");
+                cmd.add("yuv420p");
+                cmd.add("-c:v");
+                cmd.add("hevc_videotoolbox");
+                cmd.add("-b:v");
+                cmd.add("6M");
+                cmd.add("-tag:v");
+                cmd.add("hvc1");
+                cmd.add("-an");
+                cmd.add("-c:a");
+                cmd.add("aac");
+                cmd.add("-b:a");
+                cmd.add("128k");
+                if (needFront) {
+                    cmd.add(frontProxy.toString());
+                }
+                if (needBack) {
+                    cmd.add(backProxy.toString());
+                }
+                Process process = new ProcessBuilder(cmd).start();
+                int exitCode = process.waitFor();
+                if (exitCode != 0) {
+                    sendJson(ex, 500, "{\"error\":\"ffmpeg proxy generation failed\"}");
+                    return;
+                }
+            }
+
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("front", frontProxy.toString());
+            result.put("back", backProxy.toString());
+            sendJson(ex, 200, Json.write(result));
+        } catch (Exception e) {
+            sendJson(ex, 500, "{\"error\":\"" + escapeJson(e.getMessage()) + "\"}");
+        }
     }
 
     // GET /scan?dir=/path/to/folder

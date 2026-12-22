@@ -304,6 +304,9 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
     const [isPlaying, setIsPlaying] = useState(false);
     const [currentTime, setCurrentTime] = useState(0);
     const [duration, setDuration] = useState(0);
+    // Toggles the floating front/back lens preview strip. When hidden, both <video>
+    // elements stay mounted inside the collapsed card so WKWebView keeps decoding.
+    const [showSources, setShowSources] = useState(true);
 
     const formatTime = (sec: number) => {
         if (!Number.isFinite(sec) || sec < 0) return '00:00';
@@ -520,6 +523,12 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
         const container = containerRef.current;
         if (!container) return;
 
+        // The lens elements are mounted declaratively and live for the component's
+        // lifetime; the GL pipeline just samples them as textures.
+        const frontVid = frontVideoRef.current;
+        const backVid = backVideoRef.current;
+        if (!frontVid || !backVid) return;
+
         // preserveDrawingBuffer keeps the framebuffer valid for the synchronous
         // readbacks that analyzeSeamMetrics() performs right after a forced render.
         const renderer = new THREE.WebGLRenderer({
@@ -537,17 +546,15 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
         sceneRef.current = scene;
         cameraRef.current = camera;
 
-        const frontVid = document.createElement('video');
-        const backVid = document.createElement('video');
+        // Configure the media elements once on mount. The front lens carries the
+        // master preview audio track, so only it stays unmuted.
         [frontVid, backVid].forEach((v) => {
             v.crossOrigin = 'anonymous';
             v.playsInline = true;
-            v.muted = true; // Unmute frontVid if audio preview is desired
+            v.muted = true;
             v.preload = 'auto';
         });
         frontVid.muted = false;
-        frontVideoRef.current = frontVid;
-        backVideoRef.current = backVid;
 
         const frontTex = new THREE.VideoTexture(frontVid);
         const backTex = new THREE.VideoTexture(backVid);
@@ -600,8 +607,8 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
         const tempQuat = new THREE.Quaternion();
 
         const renderLoop = () => {
-            // Keep GPBK tightly synced to GPFR master clock
-            if (!frontVid.paused && Math.abs(frontVid.currentTime - backVid.currentTime) > 0.03) {
+            // Keep GPBK synced without repeatedly resetting the decoder while seeking
+            if (!frontVid.paused && !backVid.seeking && Math.abs(frontVid.currentTime - backVid.currentTime) > 0.25) {
                 backVid.currentTime = frontVid.currentTime;
             }
 
@@ -662,37 +669,44 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
         const backVid = backVideoRef.current;
         if (!frontVid || !backVid || !frontFilePath || !backFilePath) return;
 
-        // Stop the old clip and reset the transport state before swapping sources so
-        // WebKit never composites a stale frame of the previous file into the new clip.
+        let cancelled = false;
+
+        // Stop the old stream and reset the transport clocks for the new clip pair.
         frontVid.pause();
         backVid.pause();
-        frontVid.currentTime = 0;
-        backVid.currentTime = 0;
-        setCurrentTime(0);
-        setDuration(0);
 
-        // Apple's VideoToolbox never decodes the first frame of a fresh source until an
-        // explicit seek, so each video element jumps just past 0 the moment it reports it
-        // can play. When that seek completes, its texture is marked dirty so the next GL
-        // upload picks up the decoded IDR keyframe and neither lens opens black.
-        frontVid.addEventListener('canplay', () => {
+        const onLoadedData = () => {
+            if (cancelled) return;
+            // Seek just past zero so WKWebView decodes an actual first frame,
+            // not the blank/IDR lead-in that shows as a black preview.
             frontVid.currentTime = 0.05;
-        }, { once: true });
-        backVid.addEventListener('canplay', () => {
             backVid.currentTime = 0.05;
-        }, { once: true });
-        frontVid.addEventListener('seeked', () => {
+        };
+
+        const onSeeked = () => {
+            if (cancelled) return;
+            // Push the freshly decoded frame into both GL textures.
             if (frontTexRef.current) frontTexRef.current.needsUpdate = true;
-        }, { once: true });
-        backVid.addEventListener('seeked', () => {
             if (backTexRef.current) backTexRef.current.needsUpdate = true;
-        }, { once: true });
+        };
+
+        frontVid.addEventListener('loadeddata', onLoadedData, { once: true });
+        backVid.addEventListener('loadeddata', onLoadedData, { once: true });
+        frontVid.addEventListener('seeked', onSeeked);
+        backVid.addEventListener('seeked', onSeeked);
 
         frontVid.src = convertFileSrc(frontFilePath);
         backVid.src = convertFileSrc(backFilePath);
         frontVid.load();
         backVid.load();
-        setIsPlaying(false);
+
+        return () => {
+            cancelled = true;
+            frontVid.removeEventListener('loadeddata', onLoadedData);
+            backVid.removeEventListener('loadeddata', onLoadedData);
+            frontVid.removeEventListener('seeked', onSeeked);
+            backVid.removeEventListener('seeked', onSeeked);
+        };
     }, [frontFilePath, backFilePath]);
 
     // Sync mode and calibration uniforms reactively
@@ -803,6 +817,23 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
                 onWheel={handleWheel}
                 className="w-full h-full cursor-grab active:cursor-grabbing"
             />
+
+            {/* Floating front/back lens preview strip */}
+            <div className={`absolute top-3 left-3 z-20 flex gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950/90 p-1.5 shadow-lg ${showSources ? '' : 'opacity-0 pointer-events-none w-4 h-4'}`}>
+                <div className="relative shrink-0">
+                    <video ref={frontVideoRef} className="block w-28 h-28 object-cover rounded" />
+                    <span className="absolute left-1 top-1 rounded bg-black/70 px-1.5 py-px text-xs font-semibold tracking-wider text-zinc-300">
+                        FRONT
+                    </span>
+                </div>
+                <div className="relative shrink-0">
+                    <video ref={backVideoRef} className="block w-28 h-28 object-cover rounded" />
+                    <span className="absolute left-1 top-1 rounded bg-black/70 px-1.5 py-px text-xs font-semibold tracking-wider text-zinc-300">
+                        BACK
+                    </span>
+                </div>
+            </div>
+
             <div className="absolute bottom-4 left-4 right-4 flex items-center gap-4 bg-zinc-900/85 backdrop-blur px-4 py-2.5 rounded-lg border border-zinc-800 text-white text-sm">
                 <button
                     onClick={togglePlay}
@@ -815,6 +846,16 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
                 <span className="font-mono text-xs text-zinc-300 shrink-0">
           {formatTime(currentTime)} / {formatTime(duration)}
         </span>
+
+                <button
+                    onClick={() => setShowSources((v) => !v)}
+                    title={showSources ? 'Hide the raw lens preview strip' : 'Show the raw lens preview strip'}
+                    className={`rounded px-2 py-1 font-mono text-xs transition-colors shrink-0 ${
+                        showSources ? 'bg-zinc-700 text-zinc-200 hover:bg-zinc-600' : 'bg-zinc-800 text-zinc-500 hover:bg-zinc-700'
+                    }`}
+                >
+                    Sources
+                </button>
 
                 <div className="relative flex-1">
                     {mode === 'overcapture' && keyframes.length > 0 && (
