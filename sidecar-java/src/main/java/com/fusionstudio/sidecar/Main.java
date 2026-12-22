@@ -214,6 +214,8 @@ public final class Main {
             return;
         }
 
+        String bitrate = Math.max(20, Math.round((width * (long) height) / 122880.0)) + "M";
+
         String ffmpegBin = Files.exists(Path.of("/opt/homebrew/bin/ffmpeg")) ? "/opt/homebrew/bin/ffmpeg" : "ffmpeg";
         String wavPath = findMatchingWav(back);
         List<String> cmd = new ArrayList<>();
@@ -236,7 +238,7 @@ public final class Main {
         cmd.add("-c:v");
         cmd.add("hevc_videotoolbox");
         cmd.add("-b:v");
-        cmd.add("60M");
+        cmd.add(bitrate);
         cmd.add("-tag:v");
         cmd.add("hvc1");
         if (wavPath != null) {
@@ -338,6 +340,8 @@ public final class Main {
             }
             Files.writeString(cmdFile, script.toString());
 
+            String bitrate = Math.max(20, Math.round((width * (long) height) / 122880.0)) + "M";
+
             String ffmpegBin = Files.exists(Path.of("/opt/homebrew/bin/ffmpeg")) ? "/opt/homebrew/bin/ffmpeg" : "ffmpeg";
             String wavPath = findMatchingWav(back);
             List<String> cmd = new ArrayList<>();
@@ -381,7 +385,7 @@ public final class Main {
             cmd.add("-c:v");
             cmd.add("hevc_videotoolbox");
             cmd.add("-b:v");
-            cmd.add("35M");
+            cmd.add(bitrate);
             cmd.add("-tag:v");
             cmd.add("hvc1");
             if (wavPath != null) {
