@@ -25,6 +25,13 @@ export interface CameraKeyframe {
  *  viewport's imperative handle. */
 export type CameraState = Omit<CameraKeyframe, 'time'>;
 
+/** An in/out trim range on the timeline, in seconds into the clip. A `null` end
+ *  means "to the end of the clip". */
+export interface TrimRange {
+    start: number;
+    end: number | null;
+}
+
 export interface CalibrationParams {
     lensFovDeg: number;
     featherDeg: number;
@@ -201,6 +208,8 @@ interface FusionViewportProps {
     keyframes: CameraKeyframe[];
     onKeyframesChange?: (next: CameraKeyframe[]) => void;
     onTimeUpdate?: (currentTime: number, duration: number) => void;
+    trimRange?: TrimRange;
+    onTrimRangeChange?: (next: TrimRange) => void;
 }
 
 const DEFAULT_FOV_DEG = 95;
@@ -276,6 +285,8 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
         keyframes,
         onKeyframesChange,
         onTimeUpdate,
+        trimRange,
+        onTrimRangeChange,
     } = props;
 
     const containerRef = useRef<HTMLDivElement | null>(null);
@@ -305,6 +316,38 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
         if (frontVideoRef.current) frontVideoRef.current.currentTime = newTime;
         if (backVideoRef.current) backVideoRef.current.currentTime = newTime;
     };
+
+    // --- In/Out trim range (seconds into the clip; a null end means "to the end") ---
+    const trimStart = trimRange?.start ?? 0;
+    const trimEnd = trimRange?.end ?? null;
+
+    /** Commit the playhead as the in-point. An existing out-point is kept only
+     *  if it still lies after the new in-point, so the range never inverts. */
+    const setTrimIn = () => {
+        onTrimRangeChange?.({
+            start: currentTime,
+            end: trimEnd !== null && trimEnd > currentTime ? trimEnd : null,
+        });
+    };
+
+    /** Commit the playhead as the out-point; an existing in-point at or after it
+     *  is dropped so the range never inverts. */
+    const setTrimOut = () => {
+        onTrimRangeChange?.({
+            start: trimStart < currentTime ? trimStart : 0,
+            end: currentTime,
+        });
+    };
+
+    /** Clear the trim range and export the full clip. */
+    const clearTrim = () => {
+        onTrimRangeChange?.({ start: 0, end: null });
+    };
+
+    const trimActive = trimStart > 0 || trimEnd !== null;
+    const trimVisible = duration > 0 && trimActive;
+    const trimLeftPct = duration > 0 ? (trimStart / duration) * 100 : 0;
+    const trimWidthPct = duration > 0 ? (((trimEnd ?? duration) - trimStart) / duration) * 100 : 0;
 
     // OverCapture virtual camera state (radians)
     const camStateRef = useRef({
@@ -761,6 +804,13 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
                             })}
                         </div>
                     )}
+                    {trimVisible && (
+                        <div
+                            aria-hidden="true"
+                            className="pointer-events-none absolute top-1/2 z-10 h-2.5 -translate-y-1/2 rounded-full bg-emerald-500/30 ring-1 ring-inset ring-blue-400/70"
+                            style={{ left: `${trimLeftPct}%`, width: `${trimWidthPct}%` }}
+                        />
+                    )}
                     <input
                         type="range"
                         min={0}
@@ -771,6 +821,45 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
                         disabled={!duration}
                         className="w-full h-1.5 bg-zinc-700 rounded-lg appearance-none cursor-pointer accent-blue-500"
                     />
+                </div>
+
+                <div className="flex items-center gap-1 shrink-0">
+                    <button
+                        onClick={setTrimIn}
+                        disabled={!duration}
+                        title="Set the in-point at the current playhead"
+                        className={`rounded px-2 py-1 font-mono text-xs transition-colors ${
+                            trimStart > 0
+                                ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-inset ring-emerald-500/60'
+                                : 'bg-zinc-700 text-zinc-200 hover:bg-zinc-600'
+                        } disabled:cursor-not-allowed disabled:text-zinc-500`}
+                    >
+                        [In
+                    </button>
+                    <button
+                        onClick={setTrimOut}
+                        disabled={!duration}
+                        title="Set the out-point at the current playhead"
+                        className={`rounded px-2 py-1 font-mono text-xs transition-colors ${
+                            trimEnd !== null
+                                ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-inset ring-emerald-500/60'
+                                : 'bg-zinc-700 text-zinc-200 hover:bg-zinc-600'
+                        } disabled:cursor-not-allowed disabled:text-zinc-500`}
+                    >
+                        Out]
+                    </button>
+                    <button
+                        onClick={clearTrim}
+                        disabled={!trimActive}
+                        title="Clear the trim range and export the full clip"
+                        className={`rounded px-2 py-1 font-mono text-xs transition-colors ${
+                            trimActive
+                                ? 'bg-zinc-700 text-zinc-200 hover:bg-zinc-600'
+                                : 'bg-zinc-800 text-zinc-500'
+                        } disabled:cursor-not-allowed`}
+                    >
+                        Full
+                    </button>
                 </div>
 
                 {mode === 'overcapture' && (

@@ -183,6 +183,8 @@ public final class Main {
     }
 
     // GET /export?front=...&back=...&out=...&lensFovDeg=195
+    // Optional range trimming: startSec / endSec (seconds) trim the output via
+    // fast keyframe-accurate input seeking on every input plus an output duration.
     private static void handleExport(HttpExchange ex) throws IOException {
         if (handleCorsPreflight(ex)) return;
         Map<String, String> params = parseQuery(ex.getRequestURI().getRawQuery());
@@ -191,6 +193,8 @@ public final class Main {
         String out = params.get("out");
         String lensFovDeg = params.getOrDefault("lensFovDeg", "195");
         String backGain = params.getOrDefault("backGain", "1.0");
+        String startSec = params.get("startSec");
+        String endSec = params.get("endSec");
 
         if (front == null || back == null || out == null) {
             sendJson(ex, 400, "{\"error\":\"Required params: front, back, out\"}");
@@ -202,14 +206,9 @@ public final class Main {
         List<String> cmd = new ArrayList<>();
         cmd.add(ffmpegBin);
         cmd.add("-y");
-        cmd.add("-i");
-        cmd.add(front);
-        cmd.add("-i");
-        cmd.add(back);
-        if (wavPath != null) {
-            cmd.add("-i");
-            cmd.add(wavPath);
-        }
+        // -ss before each -i is a per-input option, so it must be repeated for
+        // every input to fast-seek all of them to the same start point.
+        addSeekAndInputs(cmd, startSec, front, back, wavPath);
         cmd.add("-filter_complex");
         cmd.add("[1:v]colorchannelmixer=rr=" + backGain + ":gg=" + backGain + ":bb=" + backGain + "[b];[0:v][b]hstack=inputs=2,v360=dfisheye:equirect:ih_fov=" + lensFovDeg + ":iv_fov=" + lensFovDeg + ":w=3840:h=1920[v]");
         cmd.add("-map");
@@ -239,6 +238,7 @@ public final class Main {
         cmd.add("aac");
         cmd.add("-b:a");
         cmd.add(wavPath != null ? "384k" : "320k");
+        appendTrimDuration(cmd, startSec, endSec);
         // -strict unofficial is required for FFmpeg to actually write the
         // sv3d/st3d spherical boxes into the MP4 container; without it the
         // 360 metadata is silently skipped.
@@ -283,6 +283,9 @@ public final class Main {
         String out = params.get("out");
         String lensFovDeg = params.getOrDefault("lensFovDeg", "195");
         String backGain = params.getOrDefault("backGain", "1.0");
+        String startSec = params.get("startSec");
+        String endSec = params.get("endSec");
+        double startOffset = (startSec != null && !startSec.isBlank()) ? Double.parseDouble(startSec) : 0.0;
 
         if (front == null || back == null || out == null) {
             sendJson(ex, 400, "{\"error\":\"Required params: front, back, out\"}");
@@ -305,9 +308,11 @@ public final class Main {
                 if (timeSec.isEmpty() || yaw.isEmpty() || pitch.isEmpty() || roll.isEmpty() || fov.isEmpty()) {
                     continue;
                 }
+                double tVal = Double.parseDouble(timeSec) - startOffset;
+                if (tVal < 0) continue;
                 script.append(String.format(
-                                "%s v360@cam yaw %s, v360@cam pitch %s, v360@cam roll %s, v360@cam h_fov %s;",
-                                timeSec, yaw, pitch, roll, fov))
+                                "%.6f v360@cam yaw %s, v360@cam pitch %s, v360@cam roll %s, v360@cam h_fov %s;",
+                                tVal, yaw, pitch, roll, fov))
                         .append('\n');
             }
             Files.writeString(cmdFile, script.toString());
@@ -317,11 +322,25 @@ public final class Main {
             List<String> cmd = new ArrayList<>();
             cmd.add(ffmpegBin);
             cmd.add("-y");
+            // -ss before each -i is a per-input option, so it must be repeated for
+            // every input to fast-seek all of them to the same start point.
+            if (startOffset > 0) {
+                cmd.add("-ss");
+                cmd.add(startSec);
+            }
             cmd.add("-i");
             cmd.add(front);
+            if (startOffset > 0) {
+                cmd.add("-ss");
+                cmd.add(startSec);
+            }
             cmd.add("-i");
             cmd.add(back);
             if (wavPath != null) {
+                if (startOffset > 0) {
+                    cmd.add("-ss");
+                    cmd.add(startSec);
+                }
                 cmd.add("-i");
                 cmd.add(wavPath);
             }
@@ -356,6 +375,10 @@ public final class Main {
             cmd.add("aac");
             cmd.add("-b:a");
             cmd.add(wavPath != null ? "384k" : "320k");
+            if (endSec != null && !endSec.isBlank()) {
+                cmd.add("-t");
+                cmd.add(String.format("%.3f", Double.parseDouble(endSec) - startOffset));
+            }
             cmd.add(out);
 
             Process proc = new ProcessBuilder(cmd).redirectErrorStream(true).start();
@@ -375,6 +398,41 @@ public final class Main {
                 // best-effort cleanup
             }
         }
+    }
+
+    // -ss is a per-input option, so it must be repeated before every -i to
+    // fast-seek all inputs to the same start point.
+    private static void addSeekAndInputs(List<String> cmd, String startSec, String front, String back, String wavPath) {
+        boolean seek = startSec != null && !startSec.isBlank();
+        if (seek) {
+            cmd.add("-ss");
+            cmd.add(startSec);
+        }
+        cmd.add("-i");
+        cmd.add(front);
+        if (seek) {
+            cmd.add("-ss");
+            cmd.add(startSec);
+        }
+        cmd.add("-i");
+        cmd.add(back);
+        if (wavPath != null) {
+            if (seek) {
+                cmd.add("-ss");
+                cmd.add(startSec);
+            }
+            cmd.add("-i");
+            cmd.add(wavPath);
+        }
+    }
+
+    // Appends the output duration (-t) when an end time is given. The duration is
+    // endSec minus startSec, since -ss already moved each input's timeline origin.
+    private static void appendTrimDuration(List<String> cmd, String startSec, String endSec) {
+        if (endSec == null || endSec.isBlank()) return;
+        double start = (startSec == null || startSec.isBlank()) ? 0.0 : Double.parseDouble(startSec);
+        cmd.add("-t");
+        cmd.add(String.format("%.3f", Double.parseDouble(endSec) - start));
     }
 
     // ================= AI seam calibration =================

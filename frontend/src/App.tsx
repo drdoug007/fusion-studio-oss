@@ -8,6 +8,7 @@ import {
   type CameraKeyframe,
   type OrientationSample,
   type FusionViewportHandle,
+  type TrimRange,
 } from './components/FusionViewport';
 
 /** A paired GPFR/GPBK clip returned by the sidecar's /scan endpoint. */
@@ -89,6 +90,9 @@ export default function App() {
 
   // --- OverCapture keyframe timeline (per selected clip; reset when switching clips) ---
   const [keyframes, setKeyframes] = useState<CameraKeyframe[]>([]);
+
+  // --- In/Out trim range (per selected clip; reset when switching clips) ---
+  const [trimRange, setTrimRange] = useState<TrimRange>({ start: 0, end: null });
 
   // --- Toolbar controls ---
   const [stabilize, setStabilize] = useState(true);
@@ -216,6 +220,7 @@ export default function App() {
       setSelectedClip(null);
       setTelemetry([]);
       setKeyframes([]);
+      setTrimRange({ start: 0, end: null });
       setStatusMessage(
         data.length === 0
           ? 'No GPFR/GPBK pairs found in this folder.'
@@ -231,10 +236,11 @@ export default function App() {
 
   // --- Select a clip and load its gyro telemetry ---
   const selectClip = async (clip: Clip) => {
-    // Keyframes belong to the selected clip; drop them when switching to a
-    // different clip, but keep them if the user re-clicks the same one.
+    // Keyframes and the trim range belong to the selected clip; drop them when
+    // switching to a different clip, but keep them if the user re-clicks the same one.
     if (selectedClip?.id !== clip.id) {
       setKeyframes([]);
+      setTrimRange({ start: 0, end: null });
     }
     setSelectedClip(clip);
     if (!apiBaseUrl) return;
@@ -270,8 +276,15 @@ export default function App() {
         back: selectedClip.back,
         out,
         lensFovDeg: String(calibration.lensFovDeg),
-        backGain: String(calibration.backGain)
+        backGain: String(calibration.backGain),
       });
+      // Forward the in/out trim range only when it actually narrows the clip.
+      if (trimRange.start > 0) {
+        params.append('startSec', String(trimRange.start));
+      }
+      if (trimRange.end !== null && trimRange.end > trimRange.start) {
+        params.append('endSec', String(trimRange.end));
+      }
       const res = await fetch(`${apiBaseUrl}/export?${params.toString()}`);
       const data = (await res.json()) as {
         status?: string;
@@ -309,8 +322,15 @@ export default function App() {
         back: selectedClip.back,
         out,
         lensFovDeg: String(calibration.lensFovDeg),
-        backGain: String(calibration.backGain)
+        backGain: String(calibration.backGain),
       });
+      // Forward the in/out trim range only when it actually narrows the clip.
+      if (trimRange.start > 0) {
+        params.append('startSec', String(trimRange.start));
+      }
+      if (trimRange.end !== null && trimRange.end > trimRange.start) {
+        params.append('endSec', String(trimRange.end));
+      }
       const res = await fetch(`${apiBaseUrl}/export-overcapture?${params.toString()}`, {
         method: 'POST',
         headers: { 'Content-Type': 'text/csv' },
@@ -614,6 +634,8 @@ export default function App() {
                 calibration={calibration}
                 keyframes={keyframes}
                 onKeyframesChange={setKeyframes}
+                trimRange={trimRange}
+                onTrimRangeChange={setTrimRange}
               />
             ) : (
               <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
