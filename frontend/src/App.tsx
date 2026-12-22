@@ -301,6 +301,20 @@ export default function App() {
     }
   };
 
+  const calibrationQueryParams = () => ({
+    lensFovDeg: String(calibration.lensFovDeg),
+    featherDeg: String(calibration.featherDeg),
+    backYawDeg: String(calibration.backYawDeg),
+    backPitchDeg: String(calibration.backPitchDeg),
+    backRollDeg: String(calibration.backRollDeg),
+    backGain: String(calibration.backGain),
+    frontCenterX: String(calibration.frontCenterX),
+    frontCenterY: String(calibration.frontCenterY),
+    backCenterX: String(calibration.backCenterX),
+    backCenterY: String(calibration.backCenterY),
+    frontRadius: String(calibration.frontRadius),
+    backRadius: String(calibration.backRadius),
+  });
   // --- Export the stitched 360° MP4 via the sidecar's ffmpeg endpoint ---
   const export360 = async () => {
     if (!selectedClip || !apiBaseUrl) return;
@@ -316,10 +330,9 @@ export default function App() {
         front: selectedClip.front,
         back: selectedClip.back,
         out,
-        lensFovDeg: String(calibration.lensFovDeg),
-        backGain: String(calibration.backGain),
         width: String(resolutions.equirect.width),
         height: String(resolutions.equirect.height),
+        ...calibrationQueryParams(),
       });
       // Forward the in/out trim range only when it actually narrows the clip.
       if (trimRange.start > 0) {
@@ -364,10 +377,9 @@ export default function App() {
         front: selectedClip.front,
         back: selectedClip.back,
         out,
-        lensFovDeg: String(calibration.lensFovDeg),
-        backGain: String(calibration.backGain),
         width: String(resolutions.overcapture.width),
         height: String(resolutions.overcapture.height),
+        ...calibrationQueryParams(),
       });
       // Forward the in/out trim range only when it actually narrows the clip.
       if (trimRange.start > 0) {
@@ -425,10 +437,9 @@ export default function App() {
             front: clip.front,
             back: clip.back,
             out: `${outDir}/${clip.id}_360.mp4`,
-            lensFovDeg: String(calibration.lensFovDeg),
-            backGain: String(calibration.backGain),
             width: String(resolutions.equirect.width),
             height: String(resolutions.equirect.height),
+            ...calibrationQueryParams(),
           });
           const res = await fetch(`${apiBaseUrl}/export?${params.toString()}`);
           const data = (await res.json()) as { error?: string };
@@ -775,6 +786,7 @@ export default function App() {
           <div className="relative flex-1 overflow-hidden">
             {selectedClip ? (
               <FusionViewport
+                  key={selectedClip.id}
                 ref={viewportRef}
                 frontFilePath={selectedClip.front}
                 backFilePath={selectedClip.back}

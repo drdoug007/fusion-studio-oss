@@ -6,6 +6,7 @@ import com.fusionstudio.sidecar.gpmf.GpmfExtractor;
 import com.fusionstudio.sidecar.gpmf.GpmfExtractor.TelemetryData;
 import com.fusionstudio.sidecar.gpmf.MadgwickAHRS;
 import com.fusionstudio.sidecar.gpmf.MadgwickAHRS.OrientationSample;
+import com.fusionstudio.sidecar.render.StitchMapGenerator;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
@@ -197,8 +198,6 @@ public final class Main {
         String front = params.get("front");
         String back = params.get("back");
         String out = params.get("out");
-        String lensFovDeg = params.getOrDefault("lensFovDeg", "195");
-        String backGain = params.getOrDefault("backGain", "1.0");
         String startSec = params.get("startSec");
         String endSec = params.get("endSec");
 
@@ -215,26 +214,47 @@ public final class Main {
         }
 
         String bitrate = Math.max(20, Math.round((width * (long) height) / 122880.0)) + "M";
+        var cal = parseCalibration(params);
+        var maps = StitchMapGenerator.generateOrGetCached(width, height, cal);
 
         String ffmpegBin = Files.exists(Path.of("/opt/homebrew/bin/ffmpeg")) ? "/opt/homebrew/bin/ffmpeg" : "ffmpeg";
         String wavPath = findMatchingWav(back);
         List<String> cmd = new ArrayList<>();
         cmd.add(ffmpegBin);
         cmd.add("-y");
-        // -ss before each -i is a per-input option, so it must be repeated for
-        // every input to fast-seek all of them to the same start point.
-        addSeekAndInputs(cmd, startSec, front, back, wavPath);
+        // Inputs 0 and 1: front and back MP4 (with optional -ss seeking)
+        addSeekAndInputs(cmd, startSec, front, back, null);
+        // Inputs 2..6: precomputed stitch remap & feather PGMs
+        cmd.add("-i"); cmd.add(maps.frontX().toString());
+        cmd.add("-i"); cmd.add(maps.frontY().toString());
+        cmd.add("-i"); cmd.add(maps.backX().toString());
+        cmd.add("-i"); cmd.add(maps.backY().toString());
+        cmd.add("-i"); cmd.add(maps.alpha().toString());
+        // Input 7 (optional): 4-channel ambisonic WAV
+        if (wavPath != null) {
+            if (startSec != null && !startSec.isBlank()) {
+                cmd.add("-ss");
+                cmd.add(startSec);
+            }
+            cmd.add("-i");
+            cmd.add(wavPath);
+        }
         cmd.add("-filter_complex");
-        cmd.add("[1:v]colorchannelmixer=rr=" + backGain + ":gg=" + backGain + ":bb=" + backGain + "[b];[0:v][b]hstack=inputs=2,v360=dfisheye:equirect:ih_fov=" + lensFovDeg + ":iv_fov=" + lensFovDeg + ":w=" + width + ":h=" + height + "[v]");
+        cmd.add("[0:v][2:v][3:v]remap[f_eq];[1:v]colorchannelmixer=rr=" + cal.backGain() + ":gg=" + cal.backGain() + ":bb=" + cal.backGain()
+                + "[b_col];[b_col][4:v][5:v]remap,format=rgba[b_eq];[b_eq][6:v]alphamerge[b_alpha];[f_eq][b_alpha]overlay=0:0:format=auto[v]");
+
+
+
         cmd.add("-map");
         cmd.add("[v]");
         if (wavPath != null) {
             cmd.add("-map");
-            cmd.add("2:a");
+            cmd.add("7:a");
         } else {
             cmd.add("-map");
             cmd.add("0:a?");
         }
+
         cmd.add("-c:v");
         cmd.add("hevc_videotoolbox");
         cmd.add("-b:v");
@@ -297,8 +317,6 @@ public final class Main {
         String front = params.get("front");
         String back = params.get("back");
         String out = params.get("out");
-        String lensFovDeg = params.getOrDefault("lensFovDeg", "195");
-        String backGain = params.getOrDefault("backGain", "1.0");
         String startSec = params.get("startSec");
         String endSec = params.get("endSec");
         double startOffset = (startSec != null && !startSec.isBlank()) ? Double.parseDouble(startSec) : 0.0;
@@ -341,26 +359,23 @@ public final class Main {
             Files.writeString(cmdFile, script.toString());
 
             String bitrate = Math.max(20, Math.round((width * (long) height) / 122880.0)) + "M";
+            var cal = parseCalibration(params);
+            var maps = StitchMapGenerator.generateOrGetCached(3840, 1920, cal);
 
             String ffmpegBin = Files.exists(Path.of("/opt/homebrew/bin/ffmpeg")) ? "/opt/homebrew/bin/ffmpeg" : "ffmpeg";
             String wavPath = findMatchingWav(back);
             List<String> cmd = new ArrayList<>();
             cmd.add(ffmpegBin);
             cmd.add("-y");
-            // -ss before each -i is a per-input option, so it must be repeated for
-            // every input to fast-seek all of them to the same start point.
-            if (startOffset > 0) {
-                cmd.add("-ss");
-                cmd.add(startSec);
-            }
-            cmd.add("-i");
-            cmd.add(front);
-            if (startOffset > 0) {
-                cmd.add("-ss");
-                cmd.add(startSec);
-            }
-            cmd.add("-i");
-            cmd.add(back);
+            // Inputs 0 and 1: front and back MP4 (with optional -ss seeking)
+            addSeekAndInputs(cmd, startSec, front, back, null);
+            // Inputs 2..6: precomputed stitch remap & feather PGMs
+            cmd.add("-i"); cmd.add(maps.frontX().toString());
+            cmd.add("-i"); cmd.add(maps.frontY().toString());
+            cmd.add("-i"); cmd.add(maps.backX().toString());
+            cmd.add("-i"); cmd.add(maps.backY().toString());
+            cmd.add("-i"); cmd.add(maps.alpha().toString());
+            // Input 7 (optional): 4-channel ambisonic WAV
             if (wavPath != null) {
                 if (startOffset > 0) {
                     cmd.add("-ss");
@@ -370,18 +385,20 @@ public final class Main {
                 cmd.add(wavPath);
             }
             cmd.add("-filter_complex");
-            cmd.add("[1:v]colorchannelmixer=rr=" + backGain + ":gg=" + backGain + ":bb=" + backGain
-                    + "[b];[0:v][b]hstack=inputs=2,v360=dfisheye:equirect:ih_fov=" + lensFovDeg + ":iv_fov=" + lensFovDeg
+            cmd.add("[0:v][2:v][3:v]remap[f_eq];[1:v]colorchannelmixer=rr=" + cal.backGain() + ":gg=" + cal.backGain() + ":bb=" + cal.backGain()
+                    + "[b_col];[b_col][4:v][5:v]remap,format=rgba[b_eq];[b_eq][6:v]alphamerge[b_alpha];[f_eq][b_alpha]overlay=0:0:format=auto"
                     + ",sendcmd=f=" + cmdFile + ",v360@cam=equirect:flat:w=" + width + ":h=" + height + ":h_fov=95:reset_rot=1[v]");
+
             cmd.add("-map");
             cmd.add("[v]");
             if (wavPath != null) {
                 cmd.add("-map");
-                cmd.add("2:a");
+                cmd.add("7:a");
             } else {
                 cmd.add("-map");
                 cmd.add("0:a?");
             }
+
             cmd.add("-c:v");
             cmd.add("hevc_videotoolbox");
             cmd.add("-b:v");
@@ -851,4 +868,33 @@ public final class Main {
                 .replace("\r", "\\r")
                 .replace("\t", "\\t");
     }
+
+    private static StitchMapGenerator.Calibration parseCalibration(Map<String, String> params) {
+        var d = StitchMapGenerator.Calibration.defaults();
+        return new StitchMapGenerator.Calibration(
+                parseDoubleOrDefault(params.get("lensFovDeg"), d.lensFovDeg()),
+                parseDoubleOrDefault(params.get("featherDeg"), d.featherDeg()),
+                parseDoubleOrDefault(params.get("backYawDeg"), d.backYawDeg()),
+                parseDoubleOrDefault(params.get("backPitchDeg"), d.backPitchDeg()),
+                parseDoubleOrDefault(params.get("backRollDeg"), d.backRollDeg()),
+                parseDoubleOrDefault(params.get("backGain"), d.backGain()),
+                parseDoubleOrDefault(params.get("frontCenterX"), d.frontCenterX()),
+                parseDoubleOrDefault(params.get("frontCenterY"), d.frontCenterY()),
+                parseDoubleOrDefault(params.get("backCenterX"), d.backCenterX()),
+                parseDoubleOrDefault(params.get("backCenterY"), d.backCenterY()),
+                parseDoubleOrDefault(params.get("frontRadius"), d.frontRadius()),
+                parseDoubleOrDefault(params.get("backRadius"), d.backRadius())
+        );
+    }
+
+    private static double parseDoubleOrDefault(String raw, double fallback) {
+        if (raw == null || raw.isBlank()) return fallback;
+        try {
+            double v = Double.parseDouble(raw.trim());
+            return Double.isFinite(v) ? v : fallback;
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
 }

@@ -292,6 +292,8 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
     const containerRef = useRef<HTMLDivElement | null>(null);
     const frontVideoRef = useRef<HTMLVideoElement | null>(null);
     const backVideoRef = useRef<HTMLVideoElement | null>(null);
+    const frontTexRef = useRef<THREE.VideoTexture | null>(null);
+    const backTexRef = useRef<THREE.VideoTexture | null>(null);
     const materialRef = useRef<THREE.ShaderMaterial | null>(null);
     // Held so the imperative handle can force a synchronous unfeathered render
     // (for seam-crop capture) without re-creating the GL pipeline.
@@ -549,6 +551,8 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
 
         const frontTex = new THREE.VideoTexture(frontVid);
         const backTex = new THREE.VideoTexture(backVid);
+        frontTexRef.current = frontTex;
+        backTexRef.current = backTex;
         [frontTex, backTex].forEach((tex) => {
             tex.minFilter = THREE.LinearFilter;
             tex.magFilter = THREE.LinearFilter;
@@ -657,6 +661,32 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
         const frontVid = frontVideoRef.current;
         const backVid = backVideoRef.current;
         if (!frontVid || !backVid || !frontFilePath || !backFilePath) return;
+
+        // Stop the old clip and reset the transport state before swapping sources so
+        // WebKit never composites a stale frame of the previous file into the new clip.
+        frontVid.pause();
+        backVid.pause();
+        frontVid.currentTime = 0;
+        backVid.currentTime = 0;
+        setCurrentTime(0);
+        setDuration(0);
+
+        // Apple's VideoToolbox never decodes the first frame of a fresh source until an
+        // explicit seek, so each video element jumps just past 0 the moment it reports it
+        // can play. When that seek completes, its texture is marked dirty so the next GL
+        // upload picks up the decoded IDR keyframe and neither lens opens black.
+        frontVid.addEventListener('canplay', () => {
+            frontVid.currentTime = 0.05;
+        }, { once: true });
+        backVid.addEventListener('canplay', () => {
+            backVid.currentTime = 0.05;
+        }, { once: true });
+        frontVid.addEventListener('seeked', () => {
+            if (frontTexRef.current) frontTexRef.current.needsUpdate = true;
+        }, { once: true });
+        backVid.addEventListener('seeked', () => {
+            if (backTexRef.current) backTexRef.current.needsUpdate = true;
+        }, { once: true });
 
         frontVid.src = convertFileSrc(frontFilePath);
         backVid.src = convertFileSrc(backFilePath);

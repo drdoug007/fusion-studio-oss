@@ -66,10 +66,25 @@ vec4 sampleFisheye(sampler2D tex, vec3 dir, vec2 center, float radius) {
         return vec4(0.0);
     }
     float r = (alpha / maxHalfFov) * radius;
+    // Mask the ~15px green sensor padding along the outer edge of the fisheye
+    // circle to black. Without this, WebKit's video texture sampler reads the
+    // uninitialized YUV chroma of the sensor-frame border and renders a bright
+    // green band. 0.965 keeps the mask just inside the padding.
+    if (r > radius * 0.965) {
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    }
     float phi = atan(dir.y, dir.x);
     // Scale the Y offset by the sensor aspect (2704/2624) so the 90-degree
     // stitch boundary is a true circle in pixel space, not an oval in UV space.
     vec2 uv = center + vec2(r * cos(phi), r * sin(phi) * uTexAspect);
+    // Reject out-of-range lookups before sampling: WebKit's video texture sampler can
+    // read uninitialized YUV chroma for coordinates outside the frame, which renders as
+    // a bright green band.
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    }
+    // Clamp just inside the frame edges so no texel fetch ever touches the boundary.
+    uv = clamp(uv, vec2(0.001), vec2(0.999));
     return texture2D(tex, uv);
 }
 
