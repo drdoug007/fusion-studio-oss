@@ -176,8 +176,21 @@ export default function App() {
   const [exporting, setExporting] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
+  // --- Batch (folder-wide) export state ---
+  const [batchProgress, setBatchProgress] = useState<{
+    current: number;
+    total: number;
+    clipId: string;
+  } | null>(null);
+
   const childRef = useRef<Child | null>(null);
   const viewportRef = useRef<FusionViewportHandle | null>(null);
+  // Set by the batch pill's Cancel button; the loop checks it before starting each clip.
+  const batchCancelRef = useRef(false);
+
+  // Clip switching, single exports, and folder scanning are mutually exclusive
+  // with the batch loop: lock every library control while a job is running.
+  const busy = exporting || batchProgress !== null;
 
   // Spawn the Java sidecar and capture its READY:<port> stdout handshake.
   useEffect(() => {
@@ -384,6 +397,61 @@ export default function App() {
     }
   };
 
+  // --- Batch export: run the 360° pipeline sequentially over every clip in the
+  // scanned folder into a single output directory. A failing clip is skipped and
+  // counted so one bad file never aborts the whole overnight batch. ---
+  const exportAll360 = async () => {
+    if (busy || !apiBaseUrl) return;
+    const outDir = await open({
+      directory: true,
+      title: 'Select Output Folder for Batch 360° Export',
+    });
+    if (!outDir) return; // user cancelled the folder picker
+    let succeeded = 0;
+    let failed = 0;
+    let cancelled = false;
+    try {
+      for (let i = 0; i < clips.length; i += 1) {
+        if (batchCancelRef.current) {
+          cancelled = true;
+          setStatusMessage('Batch export cancelled.');
+          break;
+        }
+        const clip = clips[i];
+        setBatchProgress({ current: i + 1, total: clips.length, clipId: clip.id });
+        setStatusMessage(`Batch exporting ${i + 1}/${clips.length}: ${clip.id}…`);
+        try {
+          const params = new URLSearchParams({
+            front: clip.front,
+            back: clip.back,
+            out: `${outDir}/${clip.id}_360.mp4`,
+            lensFovDeg: String(calibration.lensFovDeg),
+            backGain: String(calibration.backGain),
+            width: String(resolutions.equirect.width),
+            height: String(resolutions.equirect.height),
+          });
+          const res = await fetch(`${apiBaseUrl}/export?${params.toString()}`);
+          const data = (await res.json()) as { error?: string };
+          if (!res.ok || data.error) {
+            throw new Error(data.error ?? `HTTP ${res.status}`);
+          }
+          succeeded += 1;
+        } catch {
+          // Record the failure and keep going so one bad file can't stall the batch.
+          failed += 1;
+        }
+      }
+    } finally {
+      setBatchProgress(null);
+      batchCancelRef.current = false;
+      setStatusMessage(
+        cancelled
+          ? `Batch export cancelled: ${succeeded} succeeded, ${failed} failed.`
+          : `Batch complete: ${succeeded} succeeded, ${failed} failed.`,
+      );
+    }
+  };
+
   // --- AI seam auto-alignment: snapshot the seam crops + luma/shift metrics,
   // send them (plus any typed feedback and prior chat turns) to the sidecar's
   // /auto-align vision endpoint, and merge the proposed calibration numbers back
@@ -486,7 +554,7 @@ export default function App() {
         <div className="border-b border-zinc-800 p-4">
           <button
             onClick={selectFolder}
-            disabled={scanning || !apiBaseUrl}
+            disabled={scanning || busy || !apiBaseUrl}
             className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-zinc-800 disabled:text-zinc-500"
           >
             {scanning ? (
@@ -528,7 +596,8 @@ export default function App() {
                   <li key={clip.id}>
                     <button
                       onClick={() => selectClip(clip)}
-                      className={`w-full rounded-lg px-3 py-2 text-left transition-colors ${
+                      disabled={busy}
+                      className={`w-full rounded-lg px-3 py-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
                         active
                           ? 'bg-blue-600/20 ring-1 ring-blue-500'
                           : 'hover:bg-zinc-900'
@@ -633,10 +702,41 @@ export default function App() {
 
           <div className="flex-1" />
 
+          {/* Batch export controls: "Export All (N)" while idle; a compact
+              progress pill with Cancel while the loop runs */}
+          {clips.length > 1 && (
+            batchProgress === null ? (
+              <button
+                onClick={exportAll360}
+                disabled={busy || !apiBaseUrl}
+                title="Export every clip in the folder as 360° MP4s"
+                className="flex items-center gap-2 rounded-lg bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:bg-zinc-700 disabled:cursor-not-allowed disabled:text-zinc-500"
+              >
+                <DownloadIcon /> Export All ({clips.length})
+              </button>
+            ) : (
+              <div className="flex items-center gap-2 rounded-lg bg-blue-600/15 px-3 py-1.5 ring-1 ring-blue-500/60">
+                <Spinner />
+                <span className="whitespace-nowrap font-mono text-[11px] font-medium text-blue-200">
+                  Batch {batchProgress.current}/{batchProgress.total}:{' '}
+                  {batchProgress.clipId}
+                </span>
+                <button
+                  onClick={() => {
+                    batchCancelRef.current = true;
+                  }}
+                  className="rounded bg-zinc-800 px-2 py-0.5 text-[11px] font-semibold text-zinc-300 transition-colors hover:bg-red-600/20 hover:text-red-300"
+                >
+                  Cancel
+                </button>
+              </div>
+            )
+          )}
+
           {/* Export resolution */}
           <select
             value={`${resolutions[viewMode].width}x${resolutions[viewMode].height}`}
-            disabled={!selectedClip || exporting}
+            disabled={!selectedClip || busy}
             onChange={(e) => {
               const [w, h] = e.target.value.split('x').map(Number);
               setResolutions((prev) => ({ ...prev, [viewMode]: { width: w, height: h } }));
@@ -654,7 +754,7 @@ export default function App() {
           {/* Export */}
           <button
             onClick={viewMode === 'overcapture' ? exportOvercapture : export360}
-            disabled={!selectedClip || exporting}
+            disabled={!selectedClip || busy}
             className="flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-medium text-white transition-colors hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-zinc-800 disabled:text-zinc-500"
           >
             {exporting ? (
