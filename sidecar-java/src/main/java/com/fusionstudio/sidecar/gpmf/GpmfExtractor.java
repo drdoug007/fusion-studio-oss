@@ -23,11 +23,60 @@ public final class GpmfExtractor {
     public TelemetryData extract(Path mp4File) throws IOException {
         try (FileChannel channel = FileChannel.open(mp4File, StandardOpenOption.READ)) {
             long fileSize = channel.size();
-            TrackTable gpmdTrack = findGpmdTrack(channel, 0, fileSize);
+            TrackTable gpmdTrack = findTrackByHandler(channel, 0, fileSize, "gpmd");
             if (gpmdTrack == null) {
                 throw new IllegalArgumentException("No 'gpmd' telemetry track found in " + mp4File);
             }
             return parseAllSamples(channel, gpmdTrack);
+        }
+    }
+
+    /**
+     * Automatic tmcd timecode sync: computes the Front/Back start-frame offset in
+     * seconds from each clip's QuickTime timecode track. The offset is
+     * (frontStartFrame - backStartFrame) / fps, clamped to [-1.0, 1.0] so a corrupt
+     * atom can never break playback. Returns 0.0 when either file lacks a readable
+     * tmcd track.
+     */
+    public static double extractBackOffsetSec(Path frontMp4, Path backMp4) throws IOException {
+        TmcdTrack front = readTmcdTrack(frontMp4);
+        TmcdTrack back = readTmcdTrack(backMp4);
+        if (front == null || back == null) {
+            return 0.0;
+        }
+        double fps = front.fps;
+        if (!Double.isFinite(fps) || fps <= 0.0) {
+            return 0.0;
+        }
+        double offsetSec = (front.startFrame - back.startFrame) / fps;
+        return Math.max(-1.0, Math.min(1.0, offsetSec));
+    }
+
+    private record TmcdTrack(long startFrame, double fps) {}
+
+    // Reads the tmcd track's start-frame counter — the 4-byte big-endian int at the
+    // first chunk offset from stco/co64 — and its fps (stsd timescale /
+    // frame_duration). Returns null when the file has no tmcd track, no chunk
+    // offsets, or a first-chunk offset pointing past EOF.
+    private static TmcdTrack readTmcdTrack(Path mp4File) throws IOException {
+        try (FileChannel channel = FileChannel.open(mp4File, StandardOpenOption.READ)) {
+            long fileSize = channel.size();
+            TrackTable track = findTrackByHandler(channel, 0, fileSize, "tmcd");
+            if (track == null || track.tmcdTimescale == 0
+                    || track.chunkOffsets == null || track.chunkOffsets.length == 0) {
+                return null;
+            }
+            long frameOffset = track.chunkOffsets[0];
+            if (frameOffset < 0 || frameOffset + 4L > fileSize) {
+                return null;
+            }
+            ByteBuffer buf = ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN);
+            if (channel.read(buf, frameOffset) != 4) {
+                return null;
+            }
+            buf.flip();
+            double fps = (double) track.tmcdTimescale / Math.max(track.tmcdFrameDuration, 1);
+            return new TmcdTrack(buf.getInt(), fps);
         }
     }
 
@@ -44,14 +93,16 @@ public final class GpmfExtractor {
         int defaultSampleSize;
         int[] stscFirstChunk;
         int[] stscSamplesPerChunk;
+        long tmcdTimescale;
+        long tmcdFrameDuration;
         List<Long> sampleDurations = new ArrayList<>();
 
-        boolean isGpmd() {
-            return "gpmd".equals(handlerSubType) || "gpmd".equals(sampleFormat);
+        boolean matches(String handlerType) {
+            return handlerType.equals(handlerSubType) || handlerType.equals(sampleFormat);
         }
     }
 
-    private BoxHeader readBoxHeader(FileChannel ch, long pos, long limit) throws IOException {
+    private static BoxHeader readBoxHeader(FileChannel ch, long pos, long limit) throws IOException {
         if (pos + 8 > limit) return null;
         ByteBuffer hdr = ByteBuffer.allocate(16).order(ByteOrder.BIG_ENDIAN);
         hdr.limit(8);
@@ -78,7 +129,7 @@ public final class GpmfExtractor {
         return new BoxHeader(type, pos + headerLen, size);
     }
 
-    private TrackTable findGpmdTrack(FileChannel ch, long start, long end) throws IOException {
+    private static TrackTable findTrackByHandler(FileChannel ch, long start, long end, String handlerType) throws IOException {
         long pos = start;
         while (pos < end) {
             BoxHeader box = readBoxHeader(ch, pos, end);
@@ -87,11 +138,11 @@ public final class GpmfExtractor {
             if ("trak".equals(box.type)) {
                 TrackTable candidate = new TrackTable();
                 parseTrackBoxes(ch, box.payloadOffset, pos + box.totalSize, candidate);
-                if (candidate.isGpmd()) {
+                if (candidate.matches(handlerType)) {
                     return candidate;
                 }
             } else if (CONTAINER_BOXES.contains(box.type)) {
-                TrackTable found = findGpmdTrack(ch, box.payloadOffset, pos + box.totalSize);
+                TrackTable found = findTrackByHandler(ch, box.payloadOffset, pos + box.totalSize, handlerType);
                 if (found != null) return found;
             }
             pos += box.totalSize;
@@ -99,7 +150,7 @@ public final class GpmfExtractor {
         return null;
     }
 
-    private void parseTrackBoxes(FileChannel ch, long start, long end, TrackTable track) throws IOException {
+    private static void parseTrackBoxes(FileChannel ch, long start, long end, TrackTable track) throws IOException {
         long pos = start;
         while (pos < end) {
             BoxHeader box = readBoxHeader(ch, pos, end);
@@ -119,12 +170,20 @@ public final class GpmfExtractor {
                     }
                     case "stsd" -> {
                         // FullBox header (4) + entry_count (4) + entry_size (4) + format FourCC (4) = 16 bytes
-                        if (payloadLen >= 16) {
-                            ByteBuffer buf = readPayload(ch, box.payloadOffset, 16);
+                        int stsdLen = (int) Math.min(payloadLen, 24);
+                        if (stsdLen >= 16) {
+                            ByteBuffer buf = readPayload(ch, box.payloadOffset, stsdLen);
                             buf.position(12);
                             byte[] fmt = new byte[4];
                             buf.get(fmt);
                             track.sampleFormat = new String(fmt, StandardCharsets.US_ASCII);
+                            // tmcd sample entry: timescale at +16 and frame_duration at
+                            // +20 from the box start define the timecode track's fps.
+                            if ("tmcd".equals(track.sampleFormat) && stsdLen >= 24) {
+                                buf.position(8);
+                                track.tmcdTimescale = Integer.toUnsignedLong(buf.getInt());
+                                track.tmcdFrameDuration = Integer.toUnsignedLong(buf.getInt());
+                            }
                         }
                     }
                     case "mdhd" -> {
@@ -189,7 +248,7 @@ public final class GpmfExtractor {
         }
     }
 
-    private ByteBuffer readPayload(FileChannel ch, long offset, int length) throws IOException {
+    private static ByteBuffer readPayload(FileChannel ch, long offset, int length) throws IOException {
         ByteBuffer buf = ByteBuffer.allocate(length).order(ByteOrder.BIG_ENDIAN);
         ch.read(buf, offset);
         buf.flip();

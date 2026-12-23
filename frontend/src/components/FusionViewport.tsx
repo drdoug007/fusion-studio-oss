@@ -11,6 +11,17 @@ export interface OrientationSample {
     z: number;
 }
 
+/** Gyro telemetry for a clip: the sampled orientation quaternions plus the
+ *  automatic tmcd start-frame offset of the back lens relative to the front.
+ *  `backOffsetSec` is optional and defaults to 0 (no offset) when absent. */
+export interface TelemetryData {
+    samples: OrientationSample[];
+    /** GPBK start-frame offset relative to GPFR, in seconds (positive when the
+     *  back lens starts later). The back lens video is synced to
+     *  `frontTime - backOffsetSec` during playback and scrubbing. */
+    backOffsetSec?: number;
+}
+
 /** A single virtual-camera keyframe for an OverCapture reframing move.
  *  All angular values are in degrees; `time` is seconds into the clip. */
 export interface CameraKeyframe {
@@ -262,7 +273,9 @@ export interface FusionViewportHandle {
 interface FusionViewportProps {
     frontFilePath: string | null;
     backFilePath: string | null;
-    telemetry: OrientationSample[];
+    /** Gyro telemetry for the selected clip; null while it is loading or if the
+     *  load failed. */
+    telemetry?: TelemetryData | null;
     stabilize: boolean;
     mode: 'equirect' | 'overcapture';
     calibration?: CalibrationParams;
@@ -380,7 +393,7 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
         const newTime = parseFloat(e.target.value);
         setCurrentTime(newTime);
         if (frontVideoRef.current) frontVideoRef.current.currentTime = newTime;
-        if (backVideoRef.current) backVideoRef.current.currentTime = newTime;
+        if (backVideoRef.current) backVideoRef.current.currentTime = targetBackTime(newTime);
     };
 
     // --- In/Out trim range (seconds into the clip; a null end means "to the end") ---
@@ -426,13 +439,22 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
         lastY: 0,
     });
 
-    // Latest-value refs so the animation loop (built once on mount) always sees the
-    // current keyframe list and mode without re-creating the GL pipeline.
+    // Latest-value refs so the animation loop (built once on mount) always sees
+    // the current keyframe list, mode, and telemetry without re-creating the GL
+    // pipeline.
     const keyframesRef = useRef(keyframes);
     keyframesRef.current = keyframes;
     const modeRef = useRef(mode);
     modeRef.current = mode;
+    const telemetryRef = useRef(telemetry);
+    telemetryRef.current = telemetry;
     const lastTimeRef = useRef(-1);
+
+    /** The back-lens timestamp matching a front-lens timestamp, applying the
+     *  tmcd start-frame offset so both lenses show the same instant. Reads the
+     *  ref so the mount-once render loop always sees the current telemetry. */
+    const targetBackTime = (frontTime: number): number =>
+        Math.max(0, frontTime - (telemetryRef.current?.backOffsetSec ?? 0));
 
 
     useImperativeHandle(ref, () => ({
@@ -578,30 +600,33 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
         },
     }));
 
-    // Binary search + SLERP quaternion lookup for current video timestamp
+    // Binary search + SLERP quaternion lookup for current video timestamp.
+    // Reads the telemetry through the ref so the mount-once render loop always
+    // sees the clip's actual samples, not the empty list from first mount.
     const sampleGyroQuaternion = (timeSec: number, out: THREE.Quaternion): THREE.Quaternion => {
-        if (!stabilize || telemetry.length === 0) {
+        const samples = telemetryRef.current?.samples ?? [];
+        if (!stabilize || samples.length === 0) {
             return out.identity();
         }
-        if (timeSec <= telemetry[0].t) {
-            const s = telemetry[0];
+        if (timeSec <= samples[0].t) {
+            const s = samples[0];
             return out.set(s.x, s.y, s.z, s.w).normalize();
         }
-        const last = telemetry[telemetry.length - 1];
+        const last = samples[samples.length - 1];
         if (timeSec >= last.t) {
             return out.set(last.x, last.y, last.z, last.w).normalize();
         }
 
         let lo = 0;
-        let hi = telemetry.length - 1;
+        let hi = samples.length - 1;
         while (lo + 1 < hi) {
             const mid = (lo + hi) >> 1;
-            if (telemetry[mid].t <= timeSec) lo = mid;
+            if (samples[mid].t <= timeSec) lo = mid;
             else hi = mid;
         }
 
-        const a = telemetry[lo];
-        const b = telemetry[hi];
+        const a = samples[lo];
+        const b = samples[hi];
         const span = b.t - a.t;
         const alpha = span > 1e-6 ? (timeSec - a.t) / span : 0;
 
@@ -707,9 +732,12 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
         const tempQuat = new THREE.Quaternion();
 
         const renderLoop = () => {
-            // Keep GPBK synced without repeatedly resetting the decoder while seeking
-            if (!frontVid.paused && !backVid.seeking && Math.abs(frontVid.currentTime - backVid.currentTime) > 0.25) {
-                backVid.currentTime = frontVid.currentTime;
+            // Keep GPBK synced without repeatedly resetting the decoder while
+            // seeking; the tmcd start-frame offset shifts the target so both
+            // lenses show the same instant.
+            const targetBack = targetBackTime(frontVid.currentTime);
+            if (!frontVid.paused && !backVid.seeking && Math.abs(frontVid.currentTime - targetBack) > 0.25) {
+                backVid.currentTime = targetBack;
             }
 
             if (frontVid.videoWidth > 0 && frontVid.videoHeight > 0) {
@@ -782,9 +810,10 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
         const onLoadedData = () => {
             if (cancelled) return;
             // Seek just past zero so WKWebView decodes an actual first frame,
-            // not the blank/IDR lead-in that shows as a black preview.
+            // not the blank/IDR lead-in that shows as a black preview. The
+            // tmcd offset keeps the initial frames matched too.
             frontVid.currentTime = 0.05;
-            backVid.currentTime = 0.05;
+            backVid.currentTime = targetBackTime(0.05);
         };
 
         const onSeeked = () => {
@@ -844,7 +873,7 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
         if (!f || !b) return;
         if (f.paused) {
             f.muted = false;
-            b.currentTime = f.currentTime;
+            b.currentTime = targetBackTime(f.currentTime);
             await Promise.all([f.play(), b.play()]);
             setIsPlaying(true);
         } else {
@@ -892,7 +921,7 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
     const seekToKeyframe = (time: number) => {
         setCurrentTime(time);
         if (frontVideoRef.current) frontVideoRef.current.currentTime = time;
-        if (backVideoRef.current) backVideoRef.current.currentTime = time;
+        if (backVideoRef.current) backVideoRef.current.currentTime = targetBackTime(time);
     };
 
     // Capture the current camera into a keyframe at the playhead, overwriting any

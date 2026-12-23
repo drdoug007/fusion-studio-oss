@@ -375,16 +375,31 @@ public final class Main {
         sendJson(ex, 200, json.toString());
     }
 
-    // GET /telemetry?file=/path/to/GPFR0001.MP4&beta=0.05
+    // GET /telemetry?front=/path/to/GPFR0001.MP4&back=/path/to/GPBK0001.MP4&beta=0.05
+    // (also accepts the legacy single-file form: file=/path/to/GPFR0001.MP4)
     private static void handleTelemetry(HttpExchange ex) throws IOException {
         if (handleCorsPreflight(ex)) return;
         Map<String, String> params = parseQuery(ex.getRequestURI().getRawQuery());
-        String fileStr = params.get("file");
+        String frontStr = params.get("front");
+        String backStr = params.get("back");
+        String fileStr = (frontStr != null && !frontStr.isBlank()) ? frontStr : params.get("file");
         if (fileStr == null || fileStr.isBlank()) {
-            sendJson(ex, 400, "{\"error\":\"Missing 'file' query parameter\"}");
+            sendJson(ex, 400, "{\"error\":\"Missing 'file'/'front' query parameter\"}");
             return;
         }
         float beta = Float.parseFloat(params.getOrDefault("beta", "0.05"));
+
+        // Automatic tmcd timecode sync: report the Front/Back start-frame offset in
+        // seconds when both paths are supplied (0.0 when either lacks a tmcd track
+        // or is unreadable).
+        double backOffsetSec = 0.0;
+        if (backStr != null && !backStr.isBlank()) {
+            try {
+                backOffsetSec = GpmfExtractor.extractBackOffsetSec(Path.of(fileStr), Path.of(backStr));
+            } catch (IOException ignored) {
+                // unreadable clip: report a zero offset rather than fail the telemetry load
+            }
+        }
 
         try {
             TelemetryData raw = new GpmfExtractor().extract(Path.of(fileStr));
@@ -409,8 +424,10 @@ public final class Main {
                 }
             }
 
-            StringBuilder json = new StringBuilder(sampled.size() * 64 + 32);
-            json.append("{\"count\":").append(sampled.size()).append(",\"samples\":[");
+            StringBuilder json = new StringBuilder(sampled.size() * 64 + 64);
+            json.append("{\"count\":").append(sampled.size())
+                .append(",\"backOffsetSec\":").append(String.format(Locale.ROOT, "%.6f", backOffsetSec))
+                .append(",\"samples\":[");
             for (int i = 0; i < sampled.size(); i++) {
                 OrientationSample s = sampled.get(i);
                 if (i > 0) json.append(',');
@@ -459,11 +476,12 @@ public final class Main {
 
         String ffmpegBin = Files.exists(Path.of("/opt/homebrew/bin/ffmpeg")) ? "/opt/homebrew/bin/ffmpeg" : "ffmpeg";
         String wavPath = findMatchingWav(back);
+        String backItsoffset = backItsoffsetArg(front, back);
         List<String> cmd = new ArrayList<>();
         cmd.add(ffmpegBin);
         cmd.add("-y");
         // Inputs 0 and 1: front and back MP4 (with optional -ss seeking)
-        addSeekAndInputs(cmd, startSec, front, back, null);
+        addSeekAndInputs(cmd, startSec, front, back, null, backItsoffset);
         // Inputs 2..6: precomputed stitch remap & feather PGMs
         cmd.add("-i"); cmd.add(maps.frontX().toString());
         cmd.add("-i"); cmd.add(maps.frontY().toString());
@@ -611,11 +629,12 @@ public final class Main {
 
             String ffmpegBin = Files.exists(Path.of("/opt/homebrew/bin/ffmpeg")) ? "/opt/homebrew/bin/ffmpeg" : "ffmpeg";
             String wavPath = findMatchingWav(back);
+            String backItsoffset = backItsoffsetArg(front, back);
             List<String> cmd = new ArrayList<>();
             cmd.add(ffmpegBin);
             cmd.add("-y");
             // Inputs 0 and 1: front and back MP4 (with optional -ss seeking)
-            addSeekAndInputs(cmd, startSec, front, back, null);
+            addSeekAndInputs(cmd, startSec, front, back, null, backItsoffset);
             // Inputs 2..6: precomputed stitch remap & feather PGMs
             cmd.add("-i"); cmd.add(maps.frontX().toString());
             cmd.add("-i"); cmd.add(maps.frontY().toString());
@@ -696,9 +715,10 @@ public final class Main {
         }
     }
 
-    // -ss is a per-input option, so it must be repeated before every -i to
-    // fast-seek all inputs to the same start point.
-    private static void addSeekAndInputs(List<String> cmd, String startSec, String front, String back, String wavPath) {
+    // -ss and -itsoffset are per-input options, so each must be repeated before the
+    // -i it targets to fast-seek (and time-shift) all inputs to the same start point.
+    private static void addSeekAndInputs(List<String> cmd, String startSec, String front, String back,
+                                         String wavPath, String backItsoffset) {
         boolean seek = startSec != null && !startSec.isBlank();
         if (seek) {
             cmd.add("-ss");
@@ -710,6 +730,10 @@ public final class Main {
             cmd.add("-ss");
             cmd.add(startSec);
         }
+        if (backItsoffset != null) {
+            cmd.add("-itsoffset");
+            cmd.add(backItsoffset);
+        }
         cmd.add("-i");
         cmd.add(back);
         if (wavPath != null) {
@@ -720,6 +744,22 @@ public final class Main {
             cmd.add("-i");
             cmd.add(wavPath);
         }
+    }
+
+    // Automatic tmcd timecode sync: reads the Front/Back start-frame offset and
+    // returns it as an -itsoffset argument (4 decimal places) when it exceeds 1 ms.
+    // Returns null when the offset is negligible or the tmcd metadata is unreadable,
+    // in which case the export runs with no time shift.
+    private static String backItsoffsetArg(String front, String back) {
+        try {
+            double backOffsetSec = GpmfExtractor.extractBackOffsetSec(Path.of(front), Path.of(back));
+            if (Math.abs(backOffsetSec) > 0.001) {
+                return String.format(Locale.ROOT, "%.4f", backOffsetSec);
+            }
+        } catch (IOException ignored) {
+            // corrupt/missing tmcd track: export without an offset correction
+        }
+        return null;
     }
 
     // Appends the output duration (-t) when an end time is given. The duration is

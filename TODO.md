@@ -26,7 +26,7 @@
 
 ## Future Enhancements
 
-- [ ] **Automatic `tmcd` Timecode Sync:** Read the QuickTime `tmcd` atom from `GPFR` and `GPBK` in `GpmfExtractor` to calculate any start-frame offset (`-itsoffset`) between the two cameras automatically.
+- [X] **Automatic `tmcd` Timecode Sync:** Read the QuickTime `tmcd` atom from `GPFR` and `GPBK` in `GpmfExtractor` to calculate any start-frame offset (`-itsoffset`) between the two cameras automatically.
 - [X] **Keyframes Persistence per Clip:** Save OverCapture virtual camera keyframes (`Yaw`, `Pitch`, `Roll`, `FOV`) alongside each clip's calibration preset so edits survive app restarts.
 - [X] **Hardware Proxy Cleanup Control:** Add a `"Clear Proxy Cache"` button in the settings/header with disk-usage readout for `${TMPDIR}/fusion_proxies`.
 - [ ] **Custom macOS `.icns` App Icon & Code Signing:** Bundle a dedicated high-resolution icon set in `src-tauri/icons/` for `FusionStudio-OSS.app`.
