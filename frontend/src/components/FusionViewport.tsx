@@ -281,6 +281,15 @@ export interface FusionViewportHandle {
      *  stitch seams, and return numeric luma/vertical-shift diagnostics plus the
      *  crops as data URLs for the sidecar's /auto-align endpoint. */
     analyzeSeamMetrics(): Promise<SeamAnalysis>;
+    /** Full-frame diagnostic capture: PNG data URLs of both raw lens videos
+     *  (drawn at their native videoWidth×videoHeight) plus one frame of the
+     *  current stitched render. Returns null while the GL pipeline is not
+     *  initialized. */
+    captureDiagnosticFrames(): {
+        frontDataUrl: string;
+        backDataUrl: string;
+        stitchedDataUrl: string;
+    } | null;
 }
 
 interface FusionViewportProps {
@@ -615,6 +624,41 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
                 },
                 images: [leftCrop.dataUrl, rightCrop.dataUrl],
             };
+        },
+        // Full-frame diagnostic capture for the sidecar's /save-diagnostics
+        // endpoint: each raw lens frame plus the current stitched render. The
+        // renderer is created with preserveDrawingBuffer, so the synchronous
+        // readback right after render() is valid (same trick as readSeamCrop).
+        captureDiagnosticFrames: () => {
+            const frontVid = frontVideoRef.current;
+            const backVid = backVideoRef.current;
+            const renderer = rendererRef.current;
+            const scene = sceneRef.current;
+            const camera = cameraRef.current;
+            if (!frontVid || !backVid || !renderer || !scene || !camera) {
+                return null;
+            }
+            const captureLens = (video: HTMLVideoElement): string => {
+                const width = video.videoWidth > 0 ? video.videoWidth : 1;
+                const height = video.videoHeight > 0 ? video.videoHeight : 1;
+                const canvas = document.createElement('canvas');
+                canvas.width = width;
+                canvas.height = height;
+                const ctx = canvas.getContext('2d', { willReadFrequently: true });
+                if (!ctx) {
+                    throw new Error('Failed to acquire a 2D context for diagnostic capture.');
+                }
+                ctx.drawImage(video, 0, 0, width, height);
+                return canvas.toDataURL('image/png');
+            };
+
+            const frontDataUrl = captureLens(frontVid);
+            const backDataUrl = captureLens(backVid);
+
+            renderer.render(scene, camera);
+            const stitchedDataUrl = renderer.domElement.toDataURL('image/png');
+
+            return { frontDataUrl, backDataUrl, stitchedDataUrl };
         },
     }));
 

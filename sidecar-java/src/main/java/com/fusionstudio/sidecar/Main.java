@@ -17,7 +17,9 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -68,6 +70,7 @@ public final class Main {
         server.createContext("/proxy", Main::handleProxy);
         server.createContext("/proxy-cache", Main::handleProxyCache);
         server.createContext("/clip-config", Main::handleClipConfig);
+        server.createContext("/save-diagnostics", Main::handleSaveDiagnostics);
 
         server.start();
         int port = server.getAddress().getPort();
@@ -824,6 +827,295 @@ public final class Main {
         } catch (Exception e) {
             sendJson(ex, 500, "{\"error\":\"" + escapeJson(e.getMessage()) + "\"}");
         }
+    }
+
+    // POST /save-diagnostics
+    // Body: {"clipId": "...",
+    //        "frontDataUrl": "data:image/png;base64,...",
+    //        "backDataUrl": "data:image/png;base64,...",
+    //        "stitchedDataUrl": "data:image/png;base64,...",
+    //        "previousDataUrl": "data:image/png;base64,...",   (optional)
+    //        "calibrationJson": {...} | "...",                 (optional; object or JSON string)
+    //        "metricsJson": {...} | "..."}                     (optional; object or JSON string)
+    // Writes the raw lens captures, the current stitched frame, the previous stitched
+    // frame (when supplied), a formatted diagnostics.json, and a PROMPT.md brief for
+    // an external VLM into ~/Desktop/fusion-diag-<clipId>-<timestamp>/, then returns
+    // 200 with {"dir":"<output_dir_path>"}.
+    private static void handleSaveDiagnostics(HttpExchange ex) throws IOException {
+        if (handleCorsPreflight(ex)) return;
+        String body;
+        try {
+            body = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            sendJson(ex, 400, "{\"error\":\"Failed to read request body\"}");
+            return;
+        }
+
+        Map<String, Object> payload;
+        try {
+            payload = Json.parseObject(body);
+        } catch (RuntimeException e) {
+            sendJson(ex, 400, "{\"error\":\"Request body is not valid JSON: " + escapeJson(e.getMessage()) + "\"}");
+            return;
+        }
+
+        String clipId = stringField(payload, "clipId");
+        String frontDataUrl = stringField(payload, "frontDataUrl");
+        String backDataUrl = stringField(payload, "backDataUrl");
+        String stitchedDataUrl = stringField(payload, "stitchedDataUrl");
+        String previousDataUrl = stringField(payload, "previousDataUrl");
+        if (clipId.isBlank() || frontDataUrl.isBlank() || backDataUrl.isBlank() || stitchedDataUrl.isBlank()) {
+            sendJson(ex, 400, "{\"error\":\"Required fields: clipId, frontDataUrl, backDataUrl, stitchedDataUrl\"}");
+            return;
+        }
+
+        try {
+            Path dir = Path.of(System.getProperty("user.home"), "Desktop",
+                    "fusion-diag-" + safeClipId(clipId) + "-" + System.currentTimeMillis());
+            Files.createDirectories(dir);
+
+            String capturedAt = Instant.now().toString();
+            List<String> images = new ArrayList<>();
+            writeDataUrl(dir, images, "front_raw.png", frontDataUrl);
+            writeDataUrl(dir, images, "back_raw.png", backDataUrl);
+            writeDataUrl(dir, images, "stitched_current.png", stitchedDataUrl);
+            if (!previousDataUrl.isBlank()) {
+                writeDataUrl(dir, images, "stitched_previous.png", previousDataUrl);
+            }
+
+            Map<String, Object> calibration = jsonField(payload, "calibrationJson");
+            Map<String, Object> metrics = jsonField(payload, "metricsJson");
+            Map<String, Object> diagnostics = new LinkedHashMap<>();
+            diagnostics.put("clipId", clipId);
+            diagnostics.put("capturedAt", capturedAt);
+            diagnostics.put("images", images);
+            diagnostics.put("calibration", calibration);
+            diagnostics.put("metrics", metrics);
+            Files.writeString(dir.resolve("diagnostics.json"), writePretty(diagnostics) + "\n", StandardCharsets.UTF_8);
+
+            Files.writeString(dir.resolve("PROMPT.md"),
+                    buildDiagnosticsPrompt(clipId, capturedAt, !previousDataUrl.isBlank(), calibration, metrics),
+                    StandardCharsets.UTF_8);
+
+            sendJson(ex, 200, "{\"dir\":\"" + escapeJson(dir.toString()) + "\"}");
+        } catch (Exception e) {
+            sendJson(ex, 500, "{\"error\":\"" + escapeJson(e.getMessage()) + "\"}");
+        }
+    }
+
+    // Decodes a "data:image/png;base64,..." URL (tolerating a bare base64 payload)
+    // and writes the PNG bytes to <dir>/<fileName>, recording the file name for the
+    // diagnostics manifest.
+    private static void writeDataUrl(Path dir, List<String> images, String fileName, String dataUrl) throws IOException {
+        int idx = dataUrl.indexOf("base64,");
+        String b64 = (idx >= 0) ? dataUrl.substring(idx + "base64,".length()) : dataUrl;
+        byte[] png;
+        try {
+            png = Base64.getDecoder().decode(b64.strip());
+        } catch (IllegalArgumentException e) {
+            throw new IOException("Invalid base64 data URL for " + fileName + ": " + e.getMessage());
+        }
+        if (png.length == 0) {
+            throw new IOException("Empty image payload for " + fileName);
+        }
+        Files.write(dir.resolve(fileName), png);
+        images.add(fileName);
+    }
+
+    // Restricts a clip id to filename-safe characters so the diagnostic directory
+    // name can never escape the Desktop or carry path separators.
+    private static String safeClipId(String clipId) {
+        String safe = clipId.replaceAll("[^A-Za-z0-9._-]", "_");
+        if (safe.length() > 48) {
+            safe = safe.substring(0, 48);
+        }
+        return safe.isEmpty() ? "clip" : safe;
+    }
+
+    private static String stringField(Map<String, Object> payload, String key) {
+        Object value = payload.get(key);
+        return value instanceof String s ? s : "";
+    }
+
+    // Reads a field that may be a JSON object or a stringified JSON object. A
+    // malformed string is preserved under a "raw" key so no diagnostic data is lost.
+    private static Map<String, Object> jsonField(Map<String, Object> payload, String key) {
+        Object value = payload.get(key);
+        if (value instanceof Map<?, ?> m) {
+            Map<String, Object> out = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> entry : m.entrySet()) {
+                out.put(String.valueOf(entry.getKey()), entry.getValue());
+            }
+            return out;
+        }
+        if (value instanceof String s && !s.isBlank()) {
+            try {
+                return Json.parseObject(s);
+            } catch (RuntimeException e) {
+                Map<String, Object> raw = new LinkedHashMap<>();
+                raw.put("raw", s);
+                return raw;
+            }
+        }
+        return new LinkedHashMap<>();
+    }
+
+    // Pretty-prints the Map/List/String/Number/Boolean/null shapes produced by
+    // Json.parse with 2-space indentation; diagnostics.json is meant to be read by
+    // a human or a VLM, not just machine-parsed.
+    private static String writePretty(Object value) {
+        StringBuilder sb = new StringBuilder();
+        writePrettyValue(value, sb, 0);
+        return sb.toString();
+    }
+
+    private static void writePrettyValue(Object value, StringBuilder sb, int indent) {
+        String pad = "  ".repeat(indent);
+        String inner = "  ".repeat(indent + 1);
+        if (value == null) {
+            sb.append("null");
+        } else if (value instanceof String s) {
+            sb.append(escapeJson(s));
+        } else if (value instanceof Boolean b) {
+            sb.append(b);
+        } else if (value instanceof Number n) {
+            sb.append(formatNumber(n.doubleValue()));
+        } else if (value instanceof Map<?, ?> m) {
+            if (m.isEmpty()) {
+                sb.append("{}");
+                return;
+            }
+            sb.append("{\n");
+            boolean first = true;
+            for (Map.Entry<?, ?> entry : m.entrySet()) {
+                if (!first) {
+                    sb.append(",\n");
+                }
+                first = false;
+                sb.append(inner).append(escapeJson(String.valueOf(entry.getKey()))).append(": ");
+                writePrettyValue(entry.getValue(), sb, indent + 1);
+            }
+            sb.append('\n').append(pad).append('}');
+        } else if (value instanceof List<?> list) {
+            if (list.isEmpty()) {
+                sb.append("[]");
+                return;
+            }
+            sb.append("[\n");
+            boolean first = true;
+            for (Object item : list) {
+                if (!first) {
+                    sb.append(",\n");
+                }
+                first = false;
+                sb.append(inner);
+                writePrettyValue(item, sb, indent + 1);
+            }
+            sb.append('\n').append(pad).append(']');
+        }
+    }
+
+    // Renders a double as an integer when integral, otherwise with 6 decimal places.
+    private static String formatNumber(double d) {
+        if (d == Math.rint(d) && !Double.isInfinite(d) && Math.abs(d) < 1e15) {
+            return Long.toString((long) d);
+        }
+        return String.format(Locale.ROOT, "%.6f", d);
+    }
+
+    // Renders a Map as a markdown bullet list ("- `key` = value"), or a
+    // placeholder line when empty.
+    private static String formatParamList(Map<String, Object> map) {
+        if (map.isEmpty()) {
+            return "_No values supplied._\n";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, Object> entry : map.entrySet()) {
+            sb.append("- `").append(entry.getKey()).append("` = ").append(formatValue(entry.getValue())).append('\n');
+        }
+        return sb.toString();
+    }
+
+    private static String formatValue(Object value) {
+        if (value == null) {
+            return "null";
+        }
+        if (value instanceof Number n) {
+            return formatNumber(n.doubleValue());
+        }
+        if (value instanceof String s) {
+            return s;
+        }
+        return Json.write(value);
+    }
+
+    // Builds the VLM brief: what each image shows, the active calibration values,
+    // the seam metrics, and the diagnosis task with the expected JSON answer shape.
+    private static String buildDiagnosticsPrompt(String clipId, String capturedAt, boolean hasPrevious,
+                                                 Map<String, Object> calibration, Map<String, Object> metrics) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("# Fusion Studio Diagnostic Bundle: ").append(clipId).append('\n');
+        sb.append('\n');
+        sb.append("Captured (UTC): ").append(capturedAt).append('\n');
+        sb.append('\n');
+        sb.append("## Images in this directory\n\n");
+        sb.append("| File | Description |\n");
+        sb.append("| --- | --- |\n");
+        sb.append("| `front_raw.png` | Front-lens fisheye capture (raw, ~195° FOV) |\n");
+        sb.append("| `back_raw.png` | Back-lens fisheye capture (raw, ~195° FOV) |\n");
+        sb.append("| `stitched_current.png` | Current equirectangular stitch result |\n");
+        if (hasPrevious) {
+            sb.append("| `stitched_previous.png` | Previous stitch result, for before/after comparison |\n");
+        }
+        sb.append('\n');
+        sb.append("## Active calibration parameters\n\n");
+        sb.append(formatParamList(calibration));
+        sb.append('\n');
+        sb.append("Key legend:\n");
+        sb.append("- `lensFovDeg` — per-lens field of view in degrees.\n");
+        sb.append("- `featherDeg` — width of the feather blend band across the back seam.\n");
+        sb.append("- `backYawDeg` / `backPitchDeg` / `backRollDeg` — rotational offsets applied to the back lens before stitching.\n");
+        sb.append("- `backGain`, `backRedGain`, `backGreenGain`, `backBlueGain`, `backSat` — back-lens exposure, white balance, and saturation match.\n");
+        sb.append("- `frontGain`, `frontRedGain`, `frontGreenGain`, `frontBlueGain`, `frontSat` — front-lens exposure, white balance, and saturation.\n");
+        sb.append("- `frontCenterX/Y`, `backCenterX/Y`, `frontRadius`, `backRadius` — lens projection centers and radii.\n");
+        sb.append("- `edgeLift` — radial edge-brightness lift (0 disables it).\n");
+        sb.append('\n');
+        sb.append("## Seam metrics\n\n");
+        sb.append(formatParamList(metrics));
+        sb.append('\n');
+        sb.append("## Task\n\n");
+        sb.append("You are diagnosing a 360° dual-fisheye stitch. Compare the raw lens captures against the stitched result");
+        if (hasPrevious) {
+            sb.append(" (and the previous result, if present)");
+        }
+        sb.append(" and report:\n\n");
+        sb.append("1. **Seam geometry** — Is the back hemisphere misaligned with the front (yaw, pitch, or roll offset)?\n");
+        sb.append("   Is the feather band too narrow, too wide, or centered on the wrong seam line? Cite the visible\n");
+        sb.append("   evidence: duplicate or missing objects, parallax discontinuities, double imaging, or hard edges\n");
+        sb.append("   near the back seam (the far side of the frame in the equirectangular view).\n");
+        sb.append("2. **Color/exposure mismatch** — Does the back hemisphere differ in brightness, white balance, or\n");
+        sb.append("   saturation across the seam? State the direction and approximate magnitude of the needed correction.\n\n");
+        sb.append("Answer with a single JSON object containing only the calibration fields you want changed, using\n");
+        sb.append("these keys (downstream clamping enforces these safe ranges):\n\n");
+        sb.append("- `lensFovDeg` 185–205, `featherDeg` 4–25, `backYawDeg`/`backPitchDeg`/`backRollDeg` -10 to 10,\n");
+        sb.append("  `backGain` 0.6–1.4, `backRedGain`/`backBlueGain` 0.88–1.12, `backGreenGain` 0.85–1.15,\n");
+        sb.append("  `backSat` 0.80–1.35.\n\n");
+        sb.append("```json\n");
+        sb.append("{\n");
+        sb.append("  \"lensFovDeg\": 195,\n");
+        sb.append("  \"featherDeg\": 12,\n");
+        sb.append("  \"backYawDeg\": 0,\n");
+        sb.append("  \"backPitchDeg\": 0,\n");
+        sb.append("  \"backRollDeg\": 0,\n");
+        sb.append("  \"backGain\": 1.0,\n");
+        sb.append("  \"backRedGain\": 1.0,\n");
+        sb.append("  \"backGreenGain\": 1.0,\n");
+        sb.append("  \"backBlueGain\": 1.0,\n");
+        sb.append("  \"backSat\": 1.0,\n");
+        sb.append("  \"notes\": \"one-sentence summary of the diagnosis\"\n");
+        sb.append("}\n");
+        sb.append("```\n");
+        return sb.toString();
     }
 
     // Pulls the assistant message content string out of a raw chat-completion response.

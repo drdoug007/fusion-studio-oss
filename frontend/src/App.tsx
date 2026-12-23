@@ -350,6 +350,8 @@ export default function App() {
     setAiPromptInput('');
     // The before/after snapshot was derived from the params being discarded.
     lastAiSnapshotRef.current = null;
+    lastStitchedImageRef.current = null;
+    lastMetricsRef.current = null;
     // Drop the selected clip's saved preset so the next auto-align starts clean.
     if (selectedClip && apiBaseUrl) {
       const clip = selectedClip;
@@ -437,11 +439,19 @@ export default function App() {
   // active when the seam crops were captured, plus the crops themselves. Sent as
   // previousCalibration/previousImages so a second click compares Before/After.
   const lastAiSnapshotRef = useRef<{ calibration: CalibrationParams; images: [string, string] } | null>(null);
+  // The stitched frame + seam metrics from the most recent auto-align run:
+  // diagnostic bundles send them (previousDataUrl/metricsJson) alongside a
+  // fresh capture so the sidecar can compare what the AI last saw. Cleared on
+  // clip change and calibration reset.
+  const lastStitchedImageRef = useRef<string | null>(null);
+  const lastMetricsRef = useRef<unknown>(null);
 
   // The before/after snapshot belongs to the selected clip; drop it whenever the
   // clip changes so a second auto-align never compares two different clips.
   useEffect(() => {
     lastAiSnapshotRef.current = null;
+    lastStitchedImageRef.current = null;
+    lastMetricsRef.current = null;
   }, [selectedClip]);
 
   // Clip switching, single exports, and folder scanning are mutually exclusive
@@ -950,6 +960,12 @@ export default function App() {
       if (!analysis) {
         throw new Error('Viewport is not ready to analyze seam metrics.');
       }
+      // Remember what this run sent to the AI — the current stitched frame plus
+      // the measured seam metrics — so the next diagnostic bundle can report
+      // the last auto-align's inputs next to a fresh capture.
+      const runFrames = viewportRef.current?.captureDiagnosticFrames();
+      lastStitchedImageRef.current = runFrames?.stitchedDataUrl ?? null;
+      lastMetricsRef.current = analysis.metrics;
       const res = await fetch(`${apiBaseUrl}/auto-align`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1030,6 +1046,58 @@ export default function App() {
       setAutoAligning(false);
     }
   };
+
+  // --- Diagnostic bundle: capture full frames of both raw lenses plus the
+  // current stitched render and POST them — with the active calibration and
+  // the last auto-align's stitched frame/metrics — to the sidecar's
+  // /save-diagnostics endpoint, which writes the bundle to
+  // Desktop/fusion-diag-… for offline inspection. ---
+  const captureDiagnosticBundle = useCallback(async () => {
+    if (!apiBaseUrl) {
+      setStatusMessage('Sidecar is not running yet.');
+      return;
+    }
+    if (!selectedClip) {
+      setStatusMessage('Select a clip before saving a diagnostic bundle.');
+      return;
+    }
+    setStatusMessage('Saving diagnostic bundle…');
+    try {
+      const frames = viewportRef.current?.captureDiagnosticFrames();
+      if (!frames) {
+        throw new Error('Viewport is not ready to capture diagnostic frames.');
+      }
+      const res = await fetch(`${apiBaseUrl}/save-diagnostics`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          clipId: selectedClip.id,
+          frontDataUrl: frames.frontDataUrl,
+          backDataUrl: frames.backDataUrl,
+          stitchedDataUrl: frames.stitchedDataUrl,
+          previousDataUrl: lastStitchedImageRef.current,
+          calibrationJson: JSON.stringify(calibration, null, 2),
+          metricsJson: JSON.stringify(lastMetricsRef.current ?? {}, null, 2),
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      setStatusMessage('Saved diagnostic bundle to Desktop/fusion-diag-…');
+    } catch (e) {
+      setStatusMessage(`Diagnostic bundle failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }, [apiBaseUrl, selectedClip, calibration]);
+
+  // Global Cmd+Shift+D / Ctrl+Shift+D shortcut for the diagnostic bundle.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'd') {
+        e.preventDefault();
+        void captureDiagnosticBundle();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [captureDiagnosticBundle]);
 
   const statusDot =
     sidecarStatus === 'ready'
@@ -1227,6 +1295,16 @@ export default function App() {
           >
             <CalibrationIcon />
             Calibration
+          </button>
+
+          {/* Diagnostic bundle capture (also bound to Cmd/Ctrl+Shift+D) */}
+          <button
+            onClick={() => void captureDiagnosticBundle()}
+            disabled={!selectedClip || !apiBaseUrl}
+            className="rounded-lg bg-zinc-800 px-2.5 py-1.5 font-mono text-[11px] font-semibold text-zinc-400 transition-colors hover:bg-zinc-700 hover:text-zinc-200 disabled:cursor-not-allowed disabled:opacity-50"
+            title="Save a diagnostic bundle (Cmd+Shift+D)"
+          >
+            Diag
           </button>
 
           <div className="flex-1" />
