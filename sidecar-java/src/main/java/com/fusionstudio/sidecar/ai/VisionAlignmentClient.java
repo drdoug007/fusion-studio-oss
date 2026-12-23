@@ -38,6 +38,7 @@ public final class VisionAlignmentClient {
             Given the current calibration JSON, numeric seam diagnostics (lumaRatio = frontLuma/backLuma, verticalShiftPx across the 90-degree seam), and optional seam crop images:
             Step 1 - Scene lighting: From the seam images, first identify the lighting as one of "outdoor bright sun", "outdoor overcast/soft", "indoor lighting", or "night/low-light", and adapt exposure and color balance to it. In bright outdoor sun (where lens flare occurs) avoid aggressive backRedGain/backBlueGain tint shifts; in high-contrast sun/shade or indoor scenes a higher backGain lift is acceptable to open up shadows.
             Step 2 - Regression check: When the payload provides "previousCalibration" and "previousImages", compare the Before seam images (the first two images) against the Current seam images (the last two images) to detect improvement or color-cast regression, and roll back any slider value that worsened the seam.
+            When previousCalibration is present (pass 2+) and no userFeedback requests a color/exposure adjustment, keep backRedGain, backGreenGain, backBlueGain, and backSat unchanged from calibration and only refine geometry (backPitchDeg, backYawDeg, backRollDeg, featherDeg, lensFovDeg).
             Return ONLY a valid JSON object with adjusted values inside safe bounds:
             {"lensFovDeg": number (185..205), "featherDeg": number (4..25), "backYawDeg": number (-10..10), "backPitchDeg": number (-10..10), "backRollDeg": number (-10..10), "backGain": number (0.6..1.4), "backRedGain": number (0.7..1.3), "backGreenGain": number (0.85..1.15), "backBlueGain": number (0.7..1.3), "backSat": number (0.80..1.35), "notes": "short explanation"}
             Keep "notes" under 15 words and prefix it with the detected lighting tag, e.g. "[Outdoor Sun] Balanced shadow exposure & neutral sky". Do not wrap the JSON in markdown fences or extra prose.
@@ -170,8 +171,9 @@ public final class VisionAlignmentClient {
     private static Object buildUserMessageContent(Map<String, Object> payload, AiConfig cfg) {
         StringBuilder text = new StringBuilder();
         Object feedback = payload.get("userFeedback");
-        if (feedback instanceof String s && !s.isBlank()) {
-            text.append("User visual feedback: ").append(s.strip()).append("\n")
+        String feedbackText = (feedback instanceof String s && !s.isBlank()) ? s.strip() : null;
+        if (feedbackText != null) {
+            text.append("User visual feedback: ").append(feedbackText).append("\n")
                     .append("The user explicitly asked for this adjustment—apply it directly instead of keeping current values.\n\n");
         }
         List<Object> previousImages = asList(payload.get("previousImages"));
@@ -183,6 +185,9 @@ public final class VisionAlignmentClient {
         if (hasBefore) {
             text.append("Compare the Before seam crops (first two images) against the Current seam crops ")
                     .append("(last two images) and roll back any slider that worsened the seam. ");
+            if (feedbackText == null) {
+                text.append("Keep backRedGain, backGreenGain, backBlueGain, and backSat locked to their current values; only adjust geometry if needed. ");
+            }
         }
         text.append("Current calibration and seam diagnostics:\n");
 

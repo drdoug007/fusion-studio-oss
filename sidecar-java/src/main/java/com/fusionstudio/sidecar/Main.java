@@ -66,6 +66,7 @@ public final class Main {
         server.createContext("/ai-config", Main::handleAiConfig);
         server.createContext("/auto-align", Main::handleAutoAlign);
         server.createContext("/proxy", Main::handleProxy);
+        server.createContext("/clip-config", Main::handleClipConfig);
 
         server.start();
         int port = server.getAddress().getPort();
@@ -157,6 +158,90 @@ public final class Main {
         }
     }
 
+    // ================= Per-clip calibration presets =================
+
+    // Resolves the per-clip preset path: <footage_root>/.fusionstudio/<hash>.json,
+    // where footage_root is two levels up from the Front MP4 and <hash> is the first
+    // 12 hex chars of SHA-256(front + "|" + back). Falls back to
+    // ~/.config/fusionstudio/clips/<hash>.json when the footage location is missing
+    // or read-only, so presets still persist on read-only media.
+    private static Path clipConfigPath(String front, String back) {
+        String hash = sha256Hex12(front + "|" + back);
+        Path root = null;
+        try {
+            Path parent = Path.of(front).toAbsolutePath().getParent();
+            if (parent != null) root = parent.getParent();
+        } catch (RuntimeException ignored) {
+            // malformed path: use the user-home fallback
+        }
+        if (root != null && Files.isDirectory(root) && Files.isWritable(root)) {
+            return root.resolve(".fusionstudio").resolve(hash + ".json");
+        }
+        return Path.of(System.getProperty("user.home"), ".config", "fusionstudio", "clips", hash + ".json");
+    }
+
+    // First 12 hex chars (48 bits) of the SHA-256 digest: long enough for a
+    // collision-free clip-pair key without writing all 64 chars into the filename.
+    private static String sha256Hex12(String input) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(input.getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(12);
+            for (int i = 0; i < 6; i++) {
+                hex.append(String.format("%02x", digest[i]));
+            }
+            return hex.toString();
+        } catch (Exception e) {
+            // SHA-256 is a mandatory JCE algorithm so this is effectively
+            // unreachable; degrade to a stable digest rather than break /scan.
+            return String.format("%012x", input.hashCode() & 0xffffffffL);
+        }
+    }
+
+    // GET /clip-config?front=...&back=...
+    // Returns the saved CalibrationParams JSON for this clip pair (200 with the raw
+    // file contents), or 200 with {"configured":false} when no preset exists yet.
+    // POST /clip-config?front=...&back=...
+    // Body is the CalibrationParams JSON; writes it to the preset file.
+    // DELETE /clip-config?front=...&back=...
+    // Removes the preset file if present.
+    private static void handleClipConfig(HttpExchange ex) throws IOException {
+        if (handleCorsPreflight(ex)) return;
+        Map<String, String> params = parseQuery(ex.getRequestURI().getRawQuery());
+        String front = params.get("front");
+        String back = params.get("back");
+        if (front == null || back == null) {
+            sendJson(ex, 400, "{\"error\":\"Missing 'front' or 'back' query parameter\"}");
+            return;
+        }
+        try {
+            Path path = clipConfigPath(front, back);
+            String method = ex.getRequestMethod().toUpperCase(Locale.ROOT);
+            if ("GET".equals(method)) {
+                if (Files.isRegularFile(path)) {
+                    sendJson(ex, 200, Files.readString(path, StandardCharsets.UTF_8));
+                } else {
+                    sendJson(ex, 200, "{\"configured\":false}");
+                }
+            } else if ("POST".equals(method)) {
+                String body = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                if (body.isBlank()) {
+                    sendJson(ex, 400, "{\"error\":\"Empty request body\"}");
+                    return;
+                }
+                Files.createDirectories(path.getParent());
+                Files.writeString(path, body, StandardCharsets.UTF_8);
+                sendJson(ex, 200, "{\"status\":\"saved\"}");
+            } else if ("DELETE".equals(method)) {
+                Files.deleteIfExists(path);
+                sendJson(ex, 200, "{\"status\":\"deleted\"}");
+            } else {
+                sendJson(ex, 405, "{\"error\":\"Method not allowed\"}");
+            }
+        } catch (Exception e) {
+            sendJson(ex, 500, "{\"error\":\"" + escapeJson(e.getMessage()) + "\"}");
+        }
+    }
+
     // GET /scan?dir=/path/to/folder
     private static void handleScan(HttpExchange ex) throws IOException {
         if (handleCorsPreflight(ex)) return;
@@ -202,11 +287,13 @@ public final class Main {
         for (int i = 0; i < keys.size(); i++) {
             String id = keys.get(i);
             if (i > 0) json.append(',');
+            String frontPath = fronts.get(id).toString();
             String backPath = backs.get(id).toString();
             String wavPath = findMatchingWav(backPath);
             json.append("{\"id\":\"").append(escapeJson(id)).append("\",")
-                .append("\"front\":\"").append(escapeJson(fronts.get(id).toString())).append("\",")
-                .append("\"back\":\"").append(escapeJson(backPath)).append("\"");
+                .append("\"front\":\"").append(escapeJson(frontPath)).append("\",")
+                .append("\"back\":\"").append(escapeJson(backPath)).append("\",")
+                .append("\"hasConfig\":").append(Files.isRegularFile(clipConfigPath(frontPath, backPath)));
             if (wavPath != null) {
                 json.append(",\"wav\":\"").append(escapeJson(wavPath)).append("\"");
             }
@@ -621,7 +708,7 @@ public final class Main {
         try {
             String completion = new VisionAlignmentClient().suggestCalibration(body);
             String content = extractAssistantContent(completion);
-            sendJson(ex, 200, clampCalibration(content));
+            sendJson(ex, 200, clampCalibration(content, parseAutoAlignPayload(body)));
         } catch (Exception e) {
             sendJson(ex, 500, "{\"error\":\"" + escapeJson(e.getMessage()) + "\"}");
         }
@@ -687,8 +774,10 @@ public final class Main {
 
     // Parses the AI-proposed JSON, clamps every numeric calibration field to a safe
     // range, and rebuilds the response object. Fields the model omitted (or sent as
-    // non-numeric) are left out so the frontend keeps its current value.
-    private static String clampCalibration(String contentJson) throws IOException {
+    // non-numeric) are left out so the frontend keeps its current value. On pass 2+
+    // runs without explicit user feedback, color/exposure fields are preserved from
+    // the incoming calibration so the model can only refine geometry.
+    private static String clampCalibration(String contentJson, Map<String, Object> payload) throws IOException {
         Map<String, Object> proposal;
         try {
             proposal = Json.parseObject(contentJson);
@@ -702,16 +791,48 @@ public final class Main {
         putClamped(cal, proposal, "backYawDeg", -10, 10);
         putClamped(cal, proposal, "backPitchDeg", -10, 10);
         putClamped(cal, proposal, "backRollDeg", -10, 10);
-        putClamped(cal, proposal, "backGain", 0.6, 1.4);
-        putClamped(cal, proposal, "backRedGain", 0.88, 1.12);
-        putClamped(cal, proposal, "backGreenGain", 0.85, 1.15);
-        putClamped(cal, proposal, "backBlueGain", 0.88, 1.12);
-        putClamped(cal, proposal, "backSat", 0.80, 1.35);
+        if (colorLocked(payload)) {
+            Map<String, Object> current = asMap(payload.get("calibration"));
+            for (String key : new String[]{"backGain", "backRedGain", "backGreenGain", "backBlueGain", "backSat"}) {
+                Double preserved = coerceNumber(current.get(key));
+                if (preserved != null) {
+                    cal.put(key, preserved);
+                }
+            }
+        } else {
+            putClamped(cal, proposal, "backGain", 0.6, 1.4);
+            putClamped(cal, proposal, "backRedGain", 0.88, 1.12);
+            putClamped(cal, proposal, "backGreenGain", 0.85, 1.15);
+            putClamped(cal, proposal, "backBlueGain", 0.88, 1.12);
+            putClamped(cal, proposal, "backSat", 0.80, 1.35);
+        }
 
         Object notes = proposal.get("notes");
         cal.put("notes", notes instanceof String s ? s : "");
 
         return Json.write(cal);
+    }
+
+    // Pass 2+ Auto-Align run (the payload carries "previousCalibration") without
+    // explicit user feedback: the VLM refines geometry only, so color/exposure
+    // values come from the incoming calibration instead of the proposal.
+    private static boolean colorLocked(Map<String, Object> payload) {
+        if (payload.get("previousCalibration") == null) {
+            return false;
+        }
+        Object feedback = payload.get("userFeedback");
+        return !(feedback instanceof String s && !s.isBlank());
+    }
+
+    // Parses the /auto-align request body so clampCalibration can distinguish
+    // pass 2+ runs from the first pass; a malformed body degrades to an empty
+    // map and clamping falls back to the AI proposal alone.
+    private static Map<String, Object> parseAutoAlignPayload(String body) {
+        try {
+            return Json.parseObject(body);
+        } catch (RuntimeException e) {
+            return new LinkedHashMap<>();
+        }
     }
 
     // Reads a numeric field from the proposal, clamps it to [min, max], and writes
@@ -751,7 +872,7 @@ public final class Main {
 
     private static boolean handleCorsPreflight(HttpExchange ex) throws IOException {
         ex.getResponseHeaders().add("Access-Control-Allow-Origin", "*");
-        ex.getResponseHeaders().add("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+        ex.getResponseHeaders().add("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
         ex.getResponseHeaders().add("Access-Control-Allow-Headers", "Content-Type");
         if ("OPTIONS".equalsIgnoreCase(ex.getRequestMethod())) {
             ex.sendResponseHeaders(204, -1);

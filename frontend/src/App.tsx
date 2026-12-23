@@ -16,6 +16,8 @@ interface Clip {
   id: string;
   front: string;
   back: string;
+  /** True when the sidecar holds a saved per-clip calibration preset. */
+  hasConfig?: boolean;
 }
 
 /** Shape of the sidecar's /telemetry response. */
@@ -102,6 +104,23 @@ function loadCalibration(): CalibrationParams {
   return DEFAULT_CALIBRATION;
 }
 
+/** Merge a raw /clip-config JSON payload over the factory defaults, keeping
+ *  only finite numeric calibration fields. Returns null for the
+ *  {"configured":false} sentinel or when the payload carries no usable fields. */
+function parseClipConfig(data: Record<string, unknown>): CalibrationParams | null {
+  if (data.configured === false) return null;
+  const merged: CalibrationParams = { ...DEFAULT_CALIBRATION };
+  let valid = false;
+  for (const key of Object.keys(DEFAULT_CALIBRATION) as (keyof CalibrationParams)[]) {
+    const value = data[key];
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      merged[key] = value;
+      valid = true;
+    }
+  }
+  return valid ? merged : null;
+}
+
 export default function App() {
   // --- Sidecar / API state ---
   const [apiBaseUrl, setApiBaseUrl] = useState<string | null>(null);
@@ -170,17 +189,38 @@ export default function App() {
   }, []);
 
 
-  const updateCalibration = (key: keyof CalibrationParams, value: number) =>
+  const updateCalibration = (key: keyof CalibrationParams, value: number) => {
+    calibrationDirtyRef.current = true;
+    dirtyClipIdRef.current = selectedClip?.id ?? null;
     setCalibration((prev) => ({ ...prev, [key]: value }));
+  };
 
   // Resetting to factory defaults also clears the AI refinement conversation,
   // since its proposals were derived from the params being discarded.
   const resetCalibration = () => {
+    calibrationDirtyRef.current = false;
+    dirtyClipIdRef.current = null;
     setCalibration(DEFAULT_CALIBRATION);
     setAiChatHistory([]);
     setAiPromptInput('');
     // The before/after snapshot was derived from the params being discarded.
     lastAiSnapshotRef.current = null;
+    // Drop the selected clip's saved preset so the next auto-align starts clean.
+    if (selectedClip && apiBaseUrl) {
+      const clip = selectedClip;
+      setClips((prev) =>
+        prev.map((c) => (c.id === clip.id ? { ...c, hasConfig: false } : c)),
+      );
+      const params = new URLSearchParams({
+        front: clip.front,
+        back: clip.back,
+      });
+      fetch(`${apiBaseUrl}/clip-config?${params.toString()}`, {
+        method: 'DELETE',
+      }).catch(() => {
+        // Non-fatal: a stale preset on disk will be overwritten by the next save.
+      });
+    }
   };
 
   // Refresh the active AI model badge whenever the sidecar becomes reachable.
@@ -213,11 +253,25 @@ export default function App() {
     total: number;
     clipId: string;
   } | null>(null);
+  // Pre-flight confirmation for "Export All" when some clips lack a saved
+  // calibration preset; null while no prompt is showing.
+  const [batchConfirm, setBatchConfirm] = useState<{
+    total: number;
+    configured: number;
+  } | null>(null);
 
   const childRef = useRef<Child | null>(null);
   const viewportRef = useRef<FusionViewportHandle | null>(null);
   // Set by the batch pill's Cancel button; the loop checks it before starting each clip.
   const batchCancelRef = useRef(false);
+  // True whenever the active calibration was last changed by the user (slider
+  // drag or auto-align) rather than by a programmatic load/reset. The
+  // debounced auto-save effect skips while false so initial clip loads never
+  // trigger a redundant re-save.
+  const calibrationDirtyRef = useRef(false);
+  // The clip the dirty flag refers to; guards against saving one clip's params
+  // under another clip's preset when the selection changes mid-drag.
+  const dirtyClipIdRef = useRef<string | null>(null);
   // Snapshot of the previous successful auto-align run: the calibration that was
   // active when the seam crops were captured, plus the crops themselves. Sent as
   // previousCalibration/previousImages so a second click compares Before/After.
@@ -319,6 +373,83 @@ export default function App() {
     };
   }, [selectedClip, apiBaseUrl]);
 
+  // --- Per-clip calibration auto-load: fetch the selected clip's saved preset
+  // when it is selected. A saved preset merges over the factory defaults;
+  // anything else ({"configured":false}, corrupt data) resets to defaults.
+  // Either way the dirty flag is cleared so the load itself never schedules a
+  // redundant re-save. ---
+  useEffect(() => {
+    if (!selectedClip || !apiBaseUrl) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const params = new URLSearchParams({
+          front: selectedClip.front,
+          back: selectedClip.back,
+        });
+        const res = await fetch(`${apiBaseUrl}/clip-config?${params.toString()}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = (await res.json()) as Record<string, unknown>;
+        if (cancelled) return;
+        const saved = parseClipConfig(data);
+        calibrationDirtyRef.current = false;
+        dirtyClipIdRef.current = null;
+        setCalibration(saved ?? DEFAULT_CALIBRATION);
+        if (saved) {
+          setClips((prev) =>
+            prev.map((c) =>
+              c.id === selectedClip.id ? { ...c, hasConfig: true } : c,
+            ),
+          );
+        }
+      } catch {
+        // Sidecar hiccup: keep the currently active calibration and leave the
+        // clip unmarked (there is nothing new to save yet).
+        if (!cancelled) {
+          calibrationDirtyRef.current = false;
+          dirtyClipIdRef.current = null;
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedClip, apiBaseUrl]);
+
+  // --- Per-clip calibration auto-save: 400ms after the last user-driven
+  // change, POST the active params to the selected clip's preset file. The
+  // cleanup cancels the pending timer on every re-run, which is what produces
+  // the debounce; the dirty-flag/clip checks skip programmatic loads. ---
+  useEffect(() => {
+    const dirtyClipId = dirtyClipIdRef.current;
+    if (!calibrationDirtyRef.current || dirtyClipId === null) return;
+    if (!selectedClip || !apiBaseUrl || selectedClip.id !== dirtyClipId) return;
+    const clip = selectedClip;
+    const base = apiBaseUrl;
+    const timer = window.setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({
+          front: clip.front,
+          back: clip.back,
+        });
+        const res = await fetch(`${base}/clip-config?${params.toString()}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(calibration),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        setClips((prev) =>
+          prev.map((c) => (c.id === clip.id ? { ...c, hasConfig: true } : c)),
+        );
+      } catch {
+        setStatusMessage('Clip calibration save failed.');
+      }
+    }, 400);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [calibration, selectedClip, apiBaseUrl]);
+
   // --- Sidebar: pick a footage folder and scan it for paired clips ---
   const selectFolder = async () => {
     if (!apiBaseUrl) {
@@ -377,29 +508,29 @@ export default function App() {
     }
   };
 
-  const calibrationQueryParams = () => ({
-    lensFovDeg: String(calibration.lensFovDeg),
-    featherDeg: String(calibration.featherDeg),
-    backYawDeg: String(calibration.backYawDeg),
-    backPitchDeg: String(calibration.backPitchDeg),
-    backRollDeg: String(calibration.backRollDeg),
-    backGain: String(calibration.backGain),
-    backRedGain: String(calibration.backRedGain),
-    backGreenGain: String(calibration.backGreenGain),
-    backBlueGain: String(calibration.backBlueGain),
-    edgeLift: String(calibration.edgeLift),
-    frontGain: String(calibration.frontGain),
-    frontRedGain: String(calibration.frontRedGain),
-    frontGreenGain: String(calibration.frontGreenGain),
-    frontBlueGain: String(calibration.frontBlueGain),
-    frontSat: String(calibration.frontSat),
-    backSat: String(calibration.backSat),
-    frontCenterX: String(calibration.frontCenterX),
-    frontCenterY: String(calibration.frontCenterY),
-    backCenterX: String(calibration.backCenterX),
-    backCenterY: String(calibration.backCenterY),
-    frontRadius: String(calibration.frontRadius),
-    backRadius: String(calibration.backRadius),
+  const calibrationQueryParams = (params: CalibrationParams) => ({
+    lensFovDeg: String(params.lensFovDeg),
+    featherDeg: String(params.featherDeg),
+    backYawDeg: String(params.backYawDeg),
+    backPitchDeg: String(params.backPitchDeg),
+    backRollDeg: String(params.backRollDeg),
+    backGain: String(params.backGain),
+    backRedGain: String(params.backRedGain),
+    backGreenGain: String(params.backGreenGain),
+    backBlueGain: String(params.backBlueGain),
+    edgeLift: String(params.edgeLift),
+    frontGain: String(params.frontGain),
+    frontRedGain: String(params.frontRedGain),
+    frontGreenGain: String(params.frontGreenGain),
+    frontBlueGain: String(params.frontBlueGain),
+    frontSat: String(params.frontSat),
+    backSat: String(params.backSat),
+    frontCenterX: String(params.frontCenterX),
+    frontCenterY: String(params.frontCenterY),
+    backCenterX: String(params.backCenterX),
+    backCenterY: String(params.backCenterY),
+    frontRadius: String(params.frontRadius),
+    backRadius: String(params.backRadius),
   });
   // --- Export the stitched 360° MP4 via the sidecar's ffmpeg endpoint ---
   const export360 = async () => {
@@ -418,7 +549,7 @@ export default function App() {
         out,
         width: String(resolutions.equirect.width),
         height: String(resolutions.equirect.height),
-        ...calibrationQueryParams(),
+        ...calibrationQueryParams(calibration),
       });
       // Forward the in/out trim range only when it actually narrows the clip.
       if (trimRange.start > 0) {
@@ -465,7 +596,7 @@ export default function App() {
         out,
         width: String(resolutions.overcapture.width),
         height: String(resolutions.overcapture.height),
-        ...calibrationQueryParams(),
+        ...calibrationQueryParams(calibration),
       });
       // Forward the in/out trim range only when it actually narrows the clip.
       if (trimRange.start > 0) {
@@ -495,37 +626,74 @@ export default function App() {
     }
   };
 
-  // --- Batch export: run the 360° pipeline sequentially over every clip in the
-  // scanned folder into a single output directory. A failing clip is skipped and
-  // counted so one bad file never aborts the whole overnight batch. ---
+  // --- Batch export pre-flight: when some clips lack a saved calibration
+  // preset, ask whether to export only the configured clips or export
+  // everything with the active calibration as fallback. ---
   const exportAll360 = async () => {
+    if (busy || !apiBaseUrl) return;
+    const unconfigured = clips.filter((c) => !c.hasConfig);
+    if (unconfigured.length > 0) {
+      setBatchConfirm({
+        total: clips.length,
+        configured: clips.length - unconfigured.length,
+      });
+      return;
+    }
+    await runBatchExport(clips);
+  };
+
+  // Run the 360° pipeline sequentially over the given clips into a single
+  // output directory. Each clip uses its own saved CalibrationParams when a
+  // preset exists, falling back to the active calibration otherwise. A failing
+  // clip is skipped and counted so one bad file never aborts the whole batch.
+  const runBatchExport = async (queue: Clip[]) => {
     if (busy || !apiBaseUrl) return;
     const outDir = await open({
       directory: true,
       title: 'Select Output Folder for Batch 360° Export',
     });
     if (!outDir) return; // user cancelled the folder picker
+    setBatchConfirm(null);
     let succeeded = 0;
     let failed = 0;
     let cancelled = false;
     try {
-      for (let i = 0; i < clips.length; i += 1) {
+      for (let i = 0; i < queue.length; i += 1) {
         if (batchCancelRef.current) {
           cancelled = true;
           setStatusMessage('Batch export cancelled.');
           break;
         }
-        const clip = clips[i];
-        setBatchProgress({ current: i + 1, total: clips.length, clipId: clip.id });
-        setStatusMessage(`Batch exporting ${i + 1}/${clips.length}: ${clip.id}…`);
+        const clip = queue[i];
+        setBatchProgress({ current: i + 1, total: queue.length, clipId: clip.id });
+        setStatusMessage(`Batch exporting ${i + 1}/${queue.length}: ${clip.id}…`);
         try {
+          // Fetch this clip's saved preset; fall back to the active calibration
+          // when the clip has none (or the fetch fails).
+          let clipCalibration = calibration;
+          try {
+            const cfgParams = new URLSearchParams({
+              front: clip.front,
+              back: clip.back,
+            });
+            const cfgRes = await fetch(
+              `${apiBaseUrl}/clip-config?${cfgParams.toString()}`,
+            );
+            if (cfgRes.ok) {
+              const cfgData = (await cfgRes.json()) as Record<string, unknown>;
+              const saved = parseClipConfig(cfgData);
+              if (saved) clipCalibration = saved;
+            }
+          } catch {
+            // No preset / transient error: keep the active calibration fallback.
+          }
           const params = new URLSearchParams({
             front: clip.front,
             back: clip.back,
             out: `${outDir}/${clip.id}_360.mp4`,
             width: String(resolutions.equirect.width),
             height: String(resolutions.equirect.height),
-            ...calibrationQueryParams(),
+            ...calibrationQueryParams(clipCalibration),
           });
           const res = await fetch(`${apiBaseUrl}/export?${params.toString()}`);
           const data = (await res.json()) as { error?: string };
@@ -598,6 +766,9 @@ export default function App() {
         images: analysis.images,
       };
       // Merge only the valid finite numeric proposals the sidecar returned.
+      // The auto-save effect persists this to the clip's preset (debounced).
+      calibrationDirtyRef.current = true;
+      dirtyClipIdRef.current = selectedClip?.id ?? null;
       setCalibration((prev) => {
         const next = { ...prev };
         for (const key of AUTO_ALIGN_KEYS) {
@@ -721,6 +892,15 @@ export default function App() {
                         <span className="truncate text-sm font-medium">
                           {clip.id}
                         </span>
+                        {clip.hasConfig && (
+                          <span
+                            title="Saved calibration preset"
+                            className="ml-auto flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-400 ring-1 ring-emerald-500/40"
+                          >
+                            <CheckIcon className="h-2.5 w-2.5" />
+                            Saved
+                          </span>
+                        )}
                       </div>
                       <div
                         className="mt-0.5 truncate text-[10px] text-zinc-500"
@@ -928,6 +1108,61 @@ export default function App() {
           )}
         </div>
       </main>
+
+      {/* ================= Batch export pre-flight confirmation ================= */}
+      {batchConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-sm rounded-xl border border-zinc-800 bg-zinc-900 p-5 shadow-2xl">
+            <h2 className="text-sm font-semibold text-zinc-100">
+              Batch 360° Export
+            </h2>
+            <p className="mt-2 text-xs leading-relaxed text-zinc-400">
+              {batchConfirm.total - batchConfirm.configured} of{' '}
+              {batchConfirm.total} clip
+              {batchConfirm.total - batchConfirm.configured === 1 ? '' : 's'} has
+              no saved calibration preset. Each exported clip uses its own saved
+              preset when available, otherwise the active calibration is used as
+              a fallback.
+            </p>
+            <div className="mt-4 flex flex-col gap-2">
+              {batchConfirm.configured > 0 && (
+                <button
+                  onClick={() => {
+                    const onlyConfigured = clips.filter((c) => c.hasConfig);
+                    setBatchConfirm(null);
+                    void runBatchExport(onlyConfigured);
+                  }}
+                  className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-emerald-500"
+                >
+                  Export Configured Only (
+                  {batchConfirm.configured} clip
+                  {batchConfirm.configured === 1 ? '' : 's'})
+                </button>
+              )}
+              <button
+                onClick={() => {
+                  setBatchConfirm(null);
+                  void runBatchExport(clips);
+                }}
+                className={`rounded-lg px-4 py-2 text-xs font-medium text-white transition-colors ${
+                  batchConfirm.configured > 0
+                    ? 'bg-blue-600 hover:bg-blue-500'
+                    : 'bg-emerald-600 hover:bg-emerald-500'
+                }`}
+              >
+                Export All ({batchConfirm.total} clips, fallback for
+                unconfigured)
+              </button>
+              <button
+                onClick={() => setBatchConfirm(null)}
+                className="rounded-lg bg-zinc-800 px-4 py-2 text-xs font-medium text-zinc-300 transition-colors hover:bg-zinc-700"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -1463,6 +1698,23 @@ function DownloadIcon({ className = 'h-4 w-4' }: { className?: string }) {
     >
       <path d="M12 3v12m0 0 4-4m-4 4-4-4" />
       <path d="M3 17v2a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-2" />
+    </svg>
+  );
+}
+
+function CheckIcon({ className = 'h-3 w-3' }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M20 6L9 17l-5-5" />
     </svg>
   );
 }
