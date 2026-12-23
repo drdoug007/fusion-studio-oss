@@ -1,32 +1,32 @@
 # FusionStudio-OSS — Feature Roadmap & TODO
 
-## High Priority — Per-Clip Calibration & Smart Batch Export
+## Completed Milestones
 
 ### 1. Backend Per-Clip Calibration Persistence (Java Sidecar)
-- [X] **Preset Storage Location:** Store per-clip calibration JSON files alongside the source folder (e.g., `<footage_dir>/.fusionstudio/<clipId>.json`) or in `~/.config/fusionstudio/clips/<clipHash>.json` so settings travel with the SD card / project folder.
-- [X] **Sidecar Endpoints (`Main.java`):**
-  - `GET /clip-config?front=<path>&back=<path>`: Returns the saved `CalibrationParams` JSON for that clip pair (or `204 No Content` / `{"configured":false}` if none exists yet).
-  - `POST /clip-config?front=<path>&back=<path>`: Saves the clip's `CalibrationParams` JSON to disk whenever the user clicks **Auto-Align**, adjusts sliders (debounced), or clicks **Save Clip Preset**.
-  - `DELETE /clip-config?front=<path>&back=<path>`: Clears the stored preset when **Reset to Defaults** is clicked.
-- [X] **Scan Status Enrichment (`GET /scan`):** Include `"hasConfig": true|false` on each returned clip object so the sidebar knows immediately which clips already have saved calibration presets.
+- [X] **Preset Storage Location:** Store per-clip calibration JSON files alongside the source folder (`<footage_dir>/.fusionstudio/<hash>.json`) or in `~/.config/fusionstudio/clips/<hash>.json` so settings travel with the SD card / project folder.
+- [X] **Sidecar Endpoints (`Main.java`):** `GET`, `POST`, and `DELETE /clip-config` endpoints for saving, loading, and resetting per-clip presets.
+- [X] **Scan Status Enrichment (`GET /scan`):** Include `"hasConfig": true|false` on each returned clip object.
 
 ### 2. Sidebar Configured Indicator & Auto-Load (`App.tsx`)
-- [X] **Configured Badge in Clip List:** Render a small visual badge/dot (e.g., an emerald checkmark or `"Calibrated"` pill) on each clip card in the left sidebar when `clip.hasConfig === true`.
-- [X] **Automatic Load on Clip Selection:** When clicking a clip in the sidebar, automatically fetch `/clip-config`—if a saved preset exists, load it into `calibration` (otherwise fall back to the active camera default).
+- [X] **Configured Badge in Clip List:** Render an emerald **Saved** badge on each calibrated clip in the left sidebar.
+- [X] **Automatic Load on Clip Selection:** Automatically fetch and restore saved presets on clip selection, plus **Copy JSON** / **Paste JSON** buttons in Stitch Calibration.
 
 ### 3. Batch Export Pre-Flight Check & Filtering (`App.tsx`)
-- [X] **Unconfigured Clip Check:** When clicking **Export All (N)**, check how many clips in the folder lack a saved configuration (`!clip.hasConfig`).
-- [X] **Confirmation Prompt / Choice:** If unconfigured clips are found, prompt the user with clear options:
-  - **Export Configured Only (X clips):** Skip uncalibrated clips and render each calibrated clip using its own saved `CalibrationParams`.
-  - **Export All Using Current Fallback:** Export all clips, applying each clip's saved preset when available and the current active calibration for unconfigured clips.
-  - **Cancel:** Return to the editor to calibrate the remaining clips first.
-- [X] **Per-Clip Calibration in Batch Loop:** Update `exportAll360` so every clip in the queue fetches and sends its own saved `CalibrationParams` to `/export` rather than reusing a single global calibration across the entire folder.
+- [X] **Unconfigured Clip Check & Pre-Flight Modal:** Warn when uncalibrated clips exist and offer **Export Configured Only**, **Export All (Fallback)**, or **Cancel**.
+- [X] **Per-Clip Calibration in Batch Loop:** Apply each clip's own saved calibration preset during sequential batch 360° export.
+
+### 4. Core Timeline, Sync & Desktop Polish
+- [X] **Automatic `tmcd` Timecode Sync:** Extract QuickTime `tmcd` frame offsets in `GpmfExtractor` and apply `-itsoffset` in playback and exports.
+- [X] **Keyframes & Trim Range Persistence per Clip:** Save OverCapture virtual camera keyframes (`Yaw`, `Pitch`, `Roll`, `FOV`, `Easing`) and `[ In` / `Out ]` trim markers inside per-clip presets.
+- [X] **GoPro FX Reframe–Style OverCapture Timeline:** Visual keyframe lane with clickable `◆` markers, **Smooth / Linear / Hold** easing, and wide `155°` FOV zoom.
+- [X] **`.LRV` Proxy Acceleration & Cleanup Control:** Prefer sibling `.LRV` files for fast proxy generation and provide a **Proxy Cache** size pill + **Clear Cache** button.
+- [X] **Diagnostic Bundle Capture (`Cmd+Shift+D`):** Export `front_raw.png`, `back_raw.png`, `stitched_current.png`, `diagnostics.json`, and `PROMPT.md` to Desktop.
+- [X] **Custom macOS `.icns` App Icon:** Bundle high-resolution dual-lens icon set in `src-tauri/icons/` for `FusionStudio-OSS.app`.
 
 ---
 
-## Future Enhancements
+## In Progress / Next Up
 
-- [X] **Automatic `tmcd` Timecode Sync:** Read the QuickTime `tmcd` atom from `GPFR` and `GPBK` in `GpmfExtractor` to calculate any start-frame offset (`-itsoffset`) between the two cameras automatically.
-- [X] **Keyframes Persistence per Clip:** Save OverCapture virtual camera keyframes (`Yaw`, `Pitch`, `Roll`, `FOV`) alongside each clip's calibration preset so edits survive app restarts.
-- [X] **Hardware Proxy Cleanup Control:** Add a `"Clear Proxy Cache"` button in the settings/header with disk-usage readout for `${TMPDIR}/fusion_proxies`.
-- [X] **Custom macOS `.icns` App Icon & Code Signing:** Bundle a dedicated high-resolution icon set in `src-tauri/icons/` for `FusionStudio-OSS.app`.
+- [X] **Preprocess & Topaz-Style Video Enhancement Pipeline:** Preprocess / Enhance Footage screen with `hqdn3d` temporal denoise, CAS detail sharpening, auto lens exposure/color match, 2704×2704 master / 2048×2048 fast targets, a sequential per-clip queue (live progress + cancel), and automatic use of the prepared pair for preview proxies and exports with **Prepared** badges in the sidebar.
+- [ ] **Auto Exposure/Color Equalization in Preprocess (`autoBalance`):** Compute per-clip median front-vs-back luma and white-balance gains during `POST /preprocess` and bake `colorchannelmixer` equalization directly into the prepared intermediate files.
+- [ ] **Draggable Keyframe Markers & Roll/Horizon Lock Toggle:** Allow dragging `◆` markers along the OverCapture keyframe lane to retime camera moves and toggling horizon lock per keyframe.
