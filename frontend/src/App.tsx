@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Command, type Child } from '@tauri-apps/plugin-shell';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import {
@@ -251,6 +251,10 @@ export default function App() {
   // sidecar's /proxy endpoint. The viewport plays these instead of the full-res
   // source files; exports still use selectedClip.front/back directly.
   const [proxyPaths, setProxyPaths] = useState<{ front: string; back: string } | null>(null);
+  // --- Hardware proxy cache readout: total disk usage of the sidecar's
+  // cached 1024×1024 preview proxies (${TMPDIR}/fusion_proxies) ---
+  const [proxyCache, setProxyCache] = useState<{ bytes: number; files: number } | null>(null);
+  const [clearingProxyCache, setClearingProxyCache] = useState(false);
 
   // --- OverCapture keyframe timeline (per selected clip; reset when switching clips) ---
   const [keyframes, setKeyframes] = useState<CameraKeyframe[]>([]);
@@ -469,6 +473,23 @@ export default function App() {
     };
   }, []);
 
+  // --- Proxy cache readout helper: fetch the sidecar's cached-proxy disk
+  // usage and update the header pill. Called when the sidecar becomes
+  // reachable and after every /proxy transcode below. ---
+  const refreshProxyCache = useCallback(() => {
+    if (!apiBaseUrl) return;
+    fetch(`${apiBaseUrl}/proxy-cache`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { bytes?: number; files?: number } | null) => {
+        if (data && typeof data.bytes === 'number' && typeof data.files === 'number') {
+          setProxyCache({ bytes: data.bytes, files: data.files });
+        }
+      })
+      .catch(() => {
+        // Non-fatal: keep the last successful readout (or the empty default).
+      });
+  }, [apiBaseUrl]);
+
   // --- Preview proxy: ask the sidecar for a lightweight 1024×1024 transcode of
   // the selected clip so the viewport scrubs/precues fast instead of decoding the
   // full-resolution source. Exports still use the original full-res paths. ---
@@ -489,6 +510,7 @@ export default function App() {
         if (!cancelled) {
           setProxyPaths({ front: data.front, back: data.back });
           setStatusMessage(null);
+          refreshProxyCache();
         }
       } catch (e) {
         if (!cancelled) {
@@ -502,7 +524,30 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [selectedClip, apiBaseUrl]);
+  }, [selectedClip, apiBaseUrl, refreshProxyCache]);
+
+  // Refresh the readout whenever the sidecar becomes reachable.
+  useEffect(() => {
+    refreshProxyCache();
+  }, [refreshProxyCache]);
+
+  // --- Delete every cached preview proxy from disk via the sidecar ---
+  const clearProxyCache = async () => {
+    if (!apiBaseUrl || clearingProxyCache) return;
+    setClearingProxyCache(true);
+    try {
+      const res = await fetch(`${apiBaseUrl}/proxy-cache`, { method: 'DELETE' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      setProxyCache({ bytes: 0, files: 0 });
+      setStatusMessage('Proxy cache cleared.');
+    } catch (e) {
+      setStatusMessage(
+        `Proxy cache clear failed: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    } finally {
+      setClearingProxyCache(false);
+    }
+  };
 
   // --- Per-clip preset auto-load: fetch the selected clip's saved preset when
   // it is selected and restore its calibration, OverCapture keyframes, and
@@ -1138,6 +1183,29 @@ export default function App() {
 
           <div className="flex-1" />
 
+          {/* Proxy cache readout + clear control: compact pill showing the
+              sidecar's cached preview proxy disk usage next to a "Clear
+              Cache" button. The button is disabled while a clear is in
+              flight or when the cache is already empty. */}
+          <div
+            className="flex items-center gap-2 rounded-lg bg-zinc-800 px-2.5 py-1.5"
+            title={`${proxyCache?.files ?? 0} cached preview proxies on disk`}
+          >
+            <span className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
+              Proxy Cache
+            </span>
+            <span className="font-mono text-[11px] font-medium tabular-nums text-zinc-300">
+              {formatBytesMB(proxyCache?.bytes ?? 0)}
+            </span>
+            <button
+              onClick={clearProxyCache}
+              disabled={clearingProxyCache || (proxyCache?.bytes ?? 0) === 0}
+              className="rounded bg-zinc-700 px-2 py-0.5 text-[11px] font-semibold text-zinc-300 transition-colors hover:bg-red-600/20 hover:text-red-300 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {clearingProxyCache ? 'Clearing…' : 'Clear Cache'}
+            </button>
+          </div>
+
           {/* Batch export controls: "Export All (N)" while idle; a compact
               progress pill with Cancel while the loop runs */}
           {clips.length > 1 && (
@@ -1308,6 +1376,12 @@ export default function App() {
       )}
     </div>
   );
+}
+
+/** Format a byte count as a whole-megabyte readout for the proxy cache pill
+ *  (e.g. 428 MB, 0 MB). */
+function formatBytesMB(bytes: number): string {
+  return `${Math.round(bytes / 1048576)} MB`;
 }
 
 /** Return the last path segment of a file path (handles / and \ separators). */

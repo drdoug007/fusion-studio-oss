@@ -66,6 +66,7 @@ public final class Main {
         server.createContext("/ai-config", Main::handleAiConfig);
         server.createContext("/auto-align", Main::handleAutoAlign);
         server.createContext("/proxy", Main::handleProxy);
+        server.createContext("/proxy-cache", Main::handleProxyCache);
         server.createContext("/clip-config", Main::handleClipConfig);
 
         server.start();
@@ -112,11 +113,16 @@ public final class Main {
             if (needFront || needBack) {
                 Files.createDirectories(dir);
                 String ffmpegBin = Files.exists(Path.of("/opt/homebrew/bin/ffmpeg")) ? "/opt/homebrew/bin/ffmpeg" : "ffmpeg";
+                // GoPro writes a low-bitrate .LRV preview beside each .MP4 clip;
+                // encode the proxy from it when present so ffmpeg never decodes
+                // the multi-gigabyte 5.2K master.
+                String frontSrc = resolveProxySource(front);
+                String backSrc = resolveProxySource(back);
                 Process pFront = null;
                 Process pBack = null;
                 if (needFront) {
                     pFront = new ProcessBuilder(
-                            ffmpegBin, "-y", "-i", front,
+                            ffmpegBin, "-y", "-i", frontSrc,
                             "-vf", "scale=1024:1024", "-pix_fmt", "yuv420p",
                             "-c:v", "hevc_videotoolbox", "-b:v", "6M", "-tag:v", "hvc1",
                             "-c:a", "aac", "-b:a", "128k",
@@ -125,7 +131,7 @@ public final class Main {
                 }
                 if (needBack) {
                     pBack = new ProcessBuilder(
-                            ffmpegBin, "-y", "-i", back,
+                            ffmpegBin, "-y", "-i", backSrc,
                             "-vf", "scale=1024:1024", "-pix_fmt", "yuv420p",
                             "-c:v", "hevc_videotoolbox", "-b:v", "6M", "-tag:v", "hvc1",
                             "-an",
@@ -153,6 +159,72 @@ public final class Main {
             result.put("front", frontProxy.toString());
             result.put("back", backProxy.toString());
             sendJson(ex, 200, Json.write(result));
+        } catch (Exception e) {
+            sendJson(ex, 500, "{\"error\":\"" + escapeJson(e.getMessage()) + "\"}");
+        }
+    }
+
+    // Prefers a sibling GoPro .LRV/.lrv preview (same base name, .MP4/.mp4
+    // extension swapped for .LRV/.lrv) over the multi-gigabyte .MP4 master,
+    // since it carries the same frames at far lower bitrate. Falls back to the
+    // original path when no preview exists.
+    private static String resolveProxySource(String mp4Path) {
+        String name = Path.of(mp4Path).getFileName().toString();
+        String candidate = null;
+        if (name.endsWith(".MP4")) {
+            candidate = mp4Path.substring(0, mp4Path.length() - 4) + ".LRV";
+        } else if (name.endsWith(".mp4")) {
+            candidate = mp4Path.substring(0, mp4Path.length() - 4) + ".lrv";
+        }
+        if (candidate != null && Files.isRegularFile(Path.of(candidate))) {
+            return candidate;
+        }
+        return mp4Path;
+    }
+
+    // GET /proxy-cache
+    // Reports the disk footprint of generated proxies: total bytes and regular-file
+    // count across ${java.io.tmpdir}/fusion_proxies (0/0 when the dir is absent).
+    // DELETE /proxy-cache
+    // Recursively deletes every file and subdirectory inside fusion_proxies, keeps
+    // (recreates) the empty root, and reports the now-empty state.
+    private static void handleProxyCache(HttpExchange ex) throws IOException {
+        if (handleCorsPreflight(ex)) return;
+        String method = ex.getRequestMethod().toUpperCase(Locale.ROOT);
+        if (!"GET".equals(method) && !"DELETE".equals(method)) {
+            sendJson(ex, 405, "{\"error\":\"Method not allowed\"}");
+            return;
+        }
+        Path root = Path.of(System.getProperty("java.io.tmpdir"), "fusion_proxies");
+        try {
+            if ("GET".equals(method)) {
+                long bytes = 0;
+                int files = 0;
+                if (Files.isDirectory(root)) {
+                    try (Stream<Path> walk = Files.walk(root)) {
+                        for (Path p : walk.filter(Files::isRegularFile).toList()) {
+                            bytes += Files.size(p);
+                            files++;
+                        }
+                    }
+                }
+                sendJson(ex, 200, "{\"bytes\":" + bytes + ",\"files\":" + files + "}");
+            } else {
+                if (Files.isDirectory(root)) {
+                    // Deepest paths first so files are removed before their parents.
+                    try (Stream<Path> walk = Files.walk(root)) {
+                        walk.sorted(Comparator.reverseOrder()).forEach(p -> {
+                            try {
+                                Files.delete(p);
+                            } catch (IOException ignored) {
+                                // best-effort: skip anything we cannot delete
+                            }
+                        });
+                    }
+                }
+                Files.createDirectories(root);
+                sendJson(ex, 200, "{\"bytes\":0,\"files\":0}");
+            }
         } catch (Exception e) {
             sendJson(ex, 500, "{\"error\":\"" + escapeJson(e.getMessage()) + "\"}");
         }
