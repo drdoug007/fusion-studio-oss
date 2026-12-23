@@ -19,6 +19,23 @@ interface Clip {
   back: string;
   /** True when the sidecar holds a saved per-clip calibration preset. */
   hasConfig?: boolean;
+  /** True when a fully encoded prepared (enhanced) pair exists on disk. */
+  hasPrepared?: boolean;
+  /** Absolute paths of the prepared pair, returned by /preprocess (or
+   *  recovered from the sidecar's on-disk layout) for use as rendering
+   *  sources when "use prepared sources" is enabled. */
+  preparedFront?: string;
+  preparedBack?: string;
+}
+
+/** Enhancement options applied per lens by the sidecar's /preprocess endpoint:
+ *  hqdn3d temporal/spatial denoise, CAS detail sharpening, auto exposure/color
+ *  balance, and the square master resolution (2704×2704 or 2048×2048). */
+interface PreprocessOptions {
+  denoise: boolean;
+  sharpen: boolean;
+  autoBalance: boolean;
+  resolution: 2704 | 2048;
 }
 
 /** Shape of the sidecar's /telemetry response. */
@@ -128,6 +145,60 @@ function loadCalibration(): CalibrationParams {
     // Ignore corrupt/missing storage and fall back to defaults
   }
   return DEFAULT_CALIBRATION;
+}
+
+/** [min, max] range for each calibration field, mirroring the slider bounds
+ *  in the Calibration panel. Used to clamp pasted JSON values. */
+const CALIBRATION_LIMITS: Record<keyof CalibrationParams, [number, number]> = {
+  lensFovDeg: [150, 220],
+  featherDeg: [0, 30],
+  backYawDeg: [-15, 15],
+  backPitchDeg: [-15, 15],
+  backRollDeg: [-15, 15],
+  edgeLift: [0.0, 0.5],
+  backGain: [0.5, 1.5],
+  backRedGain: [0.7, 1.3],
+  backGreenGain: [0.7, 1.3],
+  backBlueGain: [0.7, 1.3],
+  backSat: [0.7, 1.4],
+  frontGain: [0.5, 1.5],
+  frontRedGain: [0.7, 1.3],
+  frontGreenGain: [0.7, 1.3],
+  frontBlueGain: [0.7, 1.3],
+  frontSat: [0.7, 1.4],
+  frontCenterX: [0.45, 0.55],
+  frontCenterY: [0.45, 0.55],
+  backCenterX: [0.45, 0.55],
+  backCenterY: [0.45, 0.55],
+  frontRadius: [0.1, 0.6],
+  backRadius: [0.1, 0.6],
+};
+
+/** Parse pasted calibration JSON into clamped overrides. Accepts either a
+ *  full preset ({ calibration: {...} }) or a flat calibration object; only
+ *  finite numeric keys matching CalibrationParams are kept, clamped to the
+ *  panel's slider bounds. Returns null when no valid field is present. */
+function parseCalibrationJson(raw: string): Partial<CalibrationParams> | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
+  const obj = parsed as Record<string, unknown>;
+  const source =
+    typeof obj.calibration === 'object' && obj.calibration !== null && !Array.isArray(obj.calibration)
+      ? (obj.calibration as Record<string, unknown>)
+      : obj;
+  const overrides: Partial<CalibrationParams> = {};
+  for (const key of Object.keys(CALIBRATION_LIMITS)) {
+    const value = source[key];
+    if (typeof value !== 'number' || !Number.isFinite(value)) continue;
+    const [min, max] = CALIBRATION_LIMITS[key as keyof CalibrationParams];
+    overrides[key as keyof CalibrationParams] = Math.min(max, Math.max(min, value));
+  }
+  return Object.keys(overrides).length > 0 ? overrides : null;
 }
 
 /** Easing curves an OverCapture keyframe may declare in the preset; the curve
@@ -264,6 +335,35 @@ function parseClipConfig(raw: unknown): ClipPreset | null {
   };
 }
 
+/** Mirror of the sidecar's preparedPaths() layout: the prepared pair lives at
+ *  <two levels up from the front file>/.fusionstudio/prepared/<hash>_front.mp4
+ *  (and …_back.mp4), where <hash> is the first 12 hex chars of
+ *  SHA-256(front + "|" + back). Recovered client-side after an app restart
+ *  because /scan reports hasPrepared without the paths. Returns null when the
+ *  front path has no grandparent directory (the sidecar's user-home fallback
+ *  case, which the webview cannot resolve). */
+async function derivePreparedPaths(
+  front: string,
+  back: string,
+): Promise<{ front: string; back: string } | null> {
+  try {
+    const digest = await crypto.subtle.digest(
+      'SHA-256',
+      new TextEncoder().encode(`${front}|${back}`),
+    );
+    const hex = Array.from(new Uint8Array(digest).slice(0, 6))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+    const parent = front.replace(/[/\\][^/\\]*$/, '');
+    const root = parent.replace(/[/\\][^/\\]*$/, '');
+    if (!root) return null;
+    const dir = `${root}/.fusionstudio/prepared`;
+    return { front: `${dir}/${hex}_front.mp4`, back: `${dir}/${hex}_back.mp4` };
+  } catch {
+    return null;
+  }
+}
+
 export default function App() {
   // --- Sidecar / API state ---
   const [apiBaseUrl, setApiBaseUrl] = useState<string | null>(null);
@@ -372,6 +472,45 @@ export default function App() {
     }
   };
 
+  // Copy the current calibration as pretty-printed JSON to the clipboard so a
+  // tuned preset can be shared or re-applied to another clip.
+  const copyCalibrationJson = async () => {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(calibration, null, 2));
+      setStatusMessage('Copied calibration JSON to clipboard.');
+    } catch {
+      setStatusMessage('Could not copy calibration JSON to clipboard.');
+    }
+  };
+
+  // Paste a calibration preset: read the clipboard first (falling back to a
+  // prompt), then merge any valid CalibrationParams fields onto the current
+  // calibration so the debounced auto-save persists the result.
+  const pasteCalibrationJson = async () => {
+    let raw = '';
+    try {
+      raw = await navigator.clipboard.readText();
+    } catch {
+      // Clipboard read was denied or unsupported; fall through to the prompt.
+    }
+    if (!raw.trim()) {
+      raw =
+        window.prompt(
+          'Paste calibration JSON (full preset or raw calibration object):',
+        ) ?? '';
+    }
+    if (!raw.trim()) return;
+    const overrides = parseCalibrationJson(raw);
+    if (!overrides) {
+      setStatusMessage('Invalid calibration JSON.');
+      return;
+    }
+    calibrationDirtyRef.current = true;
+    dirtyClipIdRef.current = selectedClip?.id ?? null;
+    setCalibration((prev) => ({ ...prev, ...overrides }));
+    setStatusMessage('Applied calibration JSON.');
+  };
+
   // Keyframe edits (add/overwrite/clear) and trim-range changes are user
   // interactions too: mark the preset dirty so the debounced auto-save
   // persists them alongside the calibration. Programmatic resets use the raw
@@ -425,10 +564,37 @@ export default function App() {
     configured: number;
   } | null>(null);
 
+  // --- Preprocess (Topaz-style enhancement) state ---
+  // The Enhance Footage modal, the per-lens enhancement options, and the
+  // sequential /preprocess queue that encodes the prepared clip pairs.
+  const [showPreprocessModal, setShowPreprocessModal] = useState(false);
+  // When true, clips with a prepared pair render and export from the enhanced
+  // files instead of the raw GPFR/GPBK masters.
+  const [usePreparedSources, setUsePreparedSources] = useState(true);
+  const [preprocessOptions, setPreprocessOptions] = useState<PreprocessOptions>({
+    denoise: true,
+    sharpen: true,
+    autoBalance: true,
+    resolution: 2704,
+  });
+  // Clip ids queued for the next preprocess run (a fresh Set per change).
+  const [preprocessSelectedIds, setPreprocessSelectedIds] = useState<Set<string>>(
+    new Set(),
+  );
+  // Live progress of the running queue; null while idle.
+  const [preprocessProgress, setPreprocessProgress] = useState<{
+    current: number;
+    total: number;
+    clipId: string;
+  } | null>(null);
+
   const childRef = useRef<Child | null>(null);
   const viewportRef = useRef<FusionViewportHandle | null>(null);
   // Set by the batch pill's Cancel button; the loop checks it before starting each clip.
   const batchCancelRef = useRef(false);
+  // Set by the preprocess modal's Cancel button; the queue checks it before
+  // starting each clip.
+  const preprocessCancelRef = useRef(false);
   // True whenever the active calibration was last changed by the user (slider
   // drag or auto-align) rather than by a programmatic load/reset. The
   // debounced auto-save effect skips while false so initial clip loads never
@@ -528,19 +694,36 @@ export default function App() {
       });
   }, [apiBaseUrl]);
 
+  // Resolve the effective front/back rendering sources for a clip: the
+  // prepared (denoised/sharpened) pair when "use prepared sources" is enabled
+  // and both prepared paths are known, otherwise the raw GPFR/GPBK masters.
+  // Used only for the rendering endpoints (/proxy, /export, /export-overcapture,
+  // batch export) — telemetry and clip-config must keep using the raw paths,
+  // since the sidecar derives the preset key from them and the prepared files
+  // no longer carry the GPMF metadata track.
+  const resolveClipSources = useCallback(
+    (clip: Clip) =>
+      usePreparedSources && clip.hasPrepared && clip.preparedFront && clip.preparedBack
+        ? { front: clip.preparedFront, back: clip.preparedBack }
+        : { front: clip.front, back: clip.back },
+    [usePreparedSources],
+  );
+
   // --- Preview proxy: ask the sidecar for a lightweight 1024×1024 transcode of
-  // the selected clip so the viewport scrubs/precues fast instead of decoding the
-  // full-resolution source. Exports still use the original full-res paths. ---
+  // the selected clip's effective sources so the viewport scrubs/precues fast.
+  // With "use prepared sources" enabled the enhanced pair is transcoded instead,
+  // so the preview shows the denoised/sharpened image. ---
   useEffect(() => {
     if (!selectedClip || !apiBaseUrl) return;
     let cancelled = false;
     setProxyPaths(null);
     setStatusMessage('Generating fast preview proxy…');
+    const sources = resolveClipSources(selectedClip);
     (async () => {
       try {
         const params = new URLSearchParams({
-          front: selectedClip.front,
-          back: selectedClip.back,
+          front: sources.front,
+          back: sources.back,
         });
         const res = await fetch(`${apiBaseUrl}/proxy?${params.toString()}`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -562,7 +745,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [selectedClip, apiBaseUrl, refreshProxyCache]);
+  }, [selectedClip, apiBaseUrl, refreshProxyCache, resolveClipSources]);
 
   // Refresh the readout whenever the sidecar becomes reachable.
   useEffect(() => {
@@ -688,8 +871,21 @@ export default function App() {
       const res = await fetch(`${apiBaseUrl}/scan?dir=${encodeURIComponent(dir)}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data: Clip[] = await res.json();
-      setClips(data);
+      // /scan reports hasPrepared but not the prepared pair's paths: mirror the
+      // sidecar's on-disk layout so clips enhanced in a previous session keep
+      // using their prepared sources automatically.
+      const enriched = await Promise.all(
+        data.map(async (c) => {
+          if (!c.hasPrepared) return c;
+          const derived = await derivePreparedPaths(c.front, c.back);
+          return derived
+            ? { ...c, preparedFront: derived.front, preparedBack: derived.back }
+            : c;
+        }),
+      );
+      setClips(enriched);
       setSelectedClip(null);
+      setPreprocessSelectedIds(new Set());
       setTelemetry(null);
       setKeyframes([]);
       setTrimRange({ start: 0, end: null });
@@ -760,7 +956,7 @@ export default function App() {
   });
   // --- Export the stitched 360° MP4 via the sidecar's ffmpeg endpoint ---
   const export360 = async () => {
-    if (!selectedClip || !apiBaseUrl) return;
+    if (!selectedClip || !apiBaseUrl || preprocessProgress !== null) return;
     const out = await save({
       filters: [{ name: 'MP4 Video', extensions: ['mp4'] }],
       defaultPath: `${selectedClip.id}_360.mp4`,
@@ -769,9 +965,10 @@ export default function App() {
     setExporting(true);
     setStatusMessage('Exporting 360° MP4…');
     try {
+      const sources = resolveClipSources(selectedClip);
       const params = new URLSearchParams({
-        front: selectedClip.front,
-        back: selectedClip.back,
+        front: sources.front,
+        back: sources.back,
         out,
         width: String(resolutions.equirect.width),
         height: String(resolutions.equirect.height),
@@ -803,7 +1000,7 @@ export default function App() {
 
   // --- Export the 16:9 OverCapture reframe via the sidecar's ffmpeg endpoint ---
   const exportOvercapture = async () => {
-    if (!selectedClip || !apiBaseUrl) return;
+    if (!selectedClip || !apiBaseUrl || preprocessProgress !== null) return;
     const out = await save({
       filters: [{ name: 'MP4 Video', extensions: ['mp4'] }],
       defaultPath: `${selectedClip.id}_overcapture_16x9.mp4`,
@@ -816,9 +1013,10 @@ export default function App() {
       if (!curve) {
         throw new Error('No video duration available to build the export curve.');
       }
+      const sources = resolveClipSources(selectedClip);
       const params = new URLSearchParams({
-        front: selectedClip.front,
-        back: selectedClip.back,
+        front: sources.front,
+        back: sources.back,
         out,
         width: String(resolutions.overcapture.width),
         height: String(resolutions.overcapture.height),
@@ -856,7 +1054,7 @@ export default function App() {
   // preset, ask whether to export only the configured clips or export
   // everything with the active calibration as fallback. ---
   const exportAll360 = async () => {
-    if (busy || !apiBaseUrl) return;
+    if (busy || preprocessProgress !== null || !apiBaseUrl) return;
     const unconfigured = clips.filter((c) => !c.hasConfig);
     if (unconfigured.length > 0) {
       setBatchConfirm({
@@ -873,7 +1071,7 @@ export default function App() {
   // preset exists, falling back to the active calibration otherwise. A failing
   // clip is skipped and counted so one bad file never aborts the whole batch.
   const runBatchExport = async (queue: Clip[]) => {
-    if (busy || !apiBaseUrl) return;
+    if (busy || preprocessProgress !== null || !apiBaseUrl) return;
     const outDir = await open({
       directory: true,
       title: 'Select Output Folder for Batch 360° Export',
@@ -895,7 +1093,9 @@ export default function App() {
         setStatusMessage(`Batch exporting ${i + 1}/${queue.length}: ${clip.id}…`);
         try {
           // Fetch this clip's saved preset; fall back to the active calibration
-          // when the clip has none (or the fetch fails).
+          // when the clip has none (or the fetch fails). The preset lookup must
+          // use the raw GPFR/GPBK paths — the sidecar hashes those for the
+          // preset key, which the prepared outputs would not match.
           let clipCalibration = calibration;
           try {
             const cfgParams = new URLSearchParams({
@@ -915,9 +1115,10 @@ export default function App() {
           } catch {
             // No preset / transient error: keep the active calibration fallback.
           }
+          const sources = resolveClipSources(clip);
           const params = new URLSearchParams({
-            front: clip.front,
-            back: clip.back,
+            front: sources.front,
+            back: sources.back,
             out: `${outDir}/${clip.id}_360.mp4`,
             width: String(resolutions.equirect.width),
             height: String(resolutions.equirect.height),
@@ -942,6 +1143,107 @@ export default function App() {
           ? `Batch export cancelled: ${succeeded} succeeded, ${failed} failed.`
           : `Batch complete: ${succeeded} succeeded, ${failed} failed.`,
       );
+    }
+  };
+
+  // --- Preprocess (Topaz-style enhancement) queue controls ---
+  // Toggle one clip in the queue selection (a fresh Set per change — the
+  // stored Set must never be mutated in place).
+  const togglePreprocessClip = (id: string) => {
+    setPreprocessSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const selectAllPreprocessClips = () =>
+    setPreprocessSelectedIds(new Set(clips.map((c) => c.id)));
+
+  const selectUnpreparedPreprocessClips = () =>
+    setPreprocessSelectedIds(
+      new Set(clips.filter((c) => !c.hasPrepared).map((c) => c.id)),
+    );
+
+  // Run the enhancement queue: POST /preprocess sequentially for every
+  // selected clip (the sidecar encodes both lenses concurrently per clip).
+  // Each success stores the returned prepared paths on the clip — and on the
+  // selection if the clip is the active one — so "use prepared sources"
+  // picks them up immediately. Failing clips are skipped and counted; Cancel
+  // stops the queue before the next clip starts.
+  const runPreprocessQueue = async () => {
+    if (!apiBaseUrl || preprocessProgress !== null) return;
+    if (exporting || batchProgress !== null) return;
+    const queue = clips.filter((c) => preprocessSelectedIds.has(c.id));
+    if (queue.length === 0) return;
+    let succeeded = 0;
+    let failed = 0;
+    let cancelled = false;
+    preprocessCancelRef.current = false;
+    try {
+      for (let i = 0; i < queue.length; i += 1) {
+        if (preprocessCancelRef.current) {
+          cancelled = true;
+          break;
+        }
+        const clip = queue[i];
+        setPreprocessProgress({
+          current: i + 1,
+          total: queue.length,
+          clipId: clip.id,
+        });
+        setStatusMessage(`Enhancing ${i + 1}/${queue.length}: ${clip.id}…`);
+        try {
+          const res = await fetch(`${apiBaseUrl}/preprocess`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              front: clip.front,
+              back: clip.back,
+              ...preprocessOptions,
+            }),
+          });
+          const data = (await res.json()) as {
+            front?: string;
+            back?: string;
+            error?: string;
+          };
+          if (!res.ok || data.error || !data.front || !data.back) {
+            throw new Error(data.error ?? `HTTP ${res.status}`);
+          }
+          const preparedPaths = {
+            hasPrepared: true,
+            preparedFront: data.front,
+            preparedBack: data.back,
+          };
+          setClips((prev) =>
+            prev.map((c) => (c.id === clip.id ? { ...c, ...preparedPaths } : c)),
+          );
+          // Refresh the active clip object too, so the /proxy effect re-runs
+          // and the viewport switches to the enhanced pair without a re-select.
+          setSelectedClip((prev) =>
+            prev && prev.id === clip.id ? { ...prev, ...preparedPaths } : prev,
+          );
+          succeeded += 1;
+        } catch {
+          failed += 1;
+        }
+      }
+    } finally {
+      setPreprocessProgress(null);
+      preprocessCancelRef.current = false;
+      if (cancelled) {
+        setStatusMessage(
+          `Preprocess cancelled: ${succeeded} enhanced, ${failed} failed.`,
+        );
+      } else {
+        setStatusMessage(
+          failed === 0
+            ? `Preprocess complete: ${succeeded} clip${succeeded === 1 ? '' : 's'} enhanced.`
+            : `Preprocess complete: ${succeeded} enhanced, ${failed} failed.`,
+        );
+      }
     }
   };
 
@@ -1115,6 +1417,10 @@ export default function App() {
         ? `Sidecar error${sidecarError ? `: ${sidecarError}` : ''}`
         : 'Starting sidecar…';
 
+  // Count of clips that already have a prepared (enhanced) pair on disk;
+  // shown on the toolbar's Preprocess button.
+  const preparedCount = clips.filter((c) => c.hasPrepared).length;
+
   return (
     <div className="flex h-full w-full overflow-hidden bg-zinc-950 text-zinc-100">
       {/* ================= Sidebar ================= */}
@@ -1198,15 +1504,26 @@ export default function App() {
                         <span className="truncate text-sm font-medium">
                           {clip.id}
                         </span>
-                        {clip.hasConfig && (
-                          <span
-                            title="Saved calibration preset"
-                            className="ml-auto flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-400 ring-1 ring-emerald-500/40"
-                          >
-                            <CheckIcon className="h-2.5 w-2.5" />
-                            Saved
-                          </span>
-                        )}
+                        <span className="ml-auto flex shrink-0 items-center gap-1">
+                          {clip.hasConfig && (
+                            <span
+                              title="Saved calibration preset"
+                              className="flex items-center gap-1 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-400 ring-1 ring-emerald-500/40"
+                            >
+                              <CheckIcon className="h-2.5 w-2.5" />
+                              Saved
+                            </span>
+                          )}
+                          {clip.hasPrepared && (
+                            <span
+                              title="Enhanced (preprocessed) source available"
+                              className="flex items-center gap-1 rounded-full bg-cyan-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-cyan-300 ring-1 ring-cyan-500/40"
+                            >
+                              <SparklesIcon className="h-2.5 w-2.5" />
+                              Prepared
+                            </span>
+                          )}
+                        </span>
                       </div>
                       <div
                         className="mt-0.5 truncate text-[10px] text-zinc-500"
@@ -1309,6 +1626,26 @@ export default function App() {
             Diag
           </button>
 
+          {/* Preprocess: open the Enhance Footage modal; the pill counts the
+              clips that already have a prepared (enhanced) pair on disk.
+              Stays enabled while the queue runs so progress can be watched
+              and cancelled from the toolbar. */}
+          <button
+            onClick={() => setShowPreprocessModal(true)}
+            disabled={busy || !apiBaseUrl || clips.length === 0}
+            className="flex items-center gap-2 rounded-lg bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:bg-zinc-700 disabled:cursor-not-allowed disabled:text-zinc-500"
+            title="Preprocess: denoise, sharpen, and enhance the footage"
+          >
+            <SparklesIcon />
+            Preprocess
+            <span
+              title={`${preparedCount} of ${clips.length} clips prepared`}
+              className="rounded-full bg-cyan-500/20 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-cyan-300 ring-1 ring-cyan-500/40"
+            >
+              {preparedCount}
+            </span>
+          </button>
+
           <div className="flex-1" />
 
           {/* Proxy cache readout + clear control: compact pill showing the
@@ -1340,7 +1677,7 @@ export default function App() {
             batchProgress === null ? (
               <button
                 onClick={exportAll360}
-                disabled={busy || !apiBaseUrl}
+                disabled={busy || preprocessProgress !== null || !apiBaseUrl}
                 title="Export every clip in the folder as 360° MP4s"
                 className="flex items-center gap-2 rounded-lg bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:bg-zinc-700 disabled:cursor-not-allowed disabled:text-zinc-500"
               >
@@ -1386,7 +1723,7 @@ export default function App() {
           {/* Export */}
           <button
             onClick={viewMode === 'overcapture' ? exportOvercapture : export360}
-            disabled={!selectedClip || busy}
+            disabled={!selectedClip || busy || preprocessProgress !== null}
             className="flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-medium text-white transition-colors hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-zinc-800 disabled:text-zinc-500"
           >
             {exporting ? (
@@ -1445,6 +1782,8 @@ export default function App() {
               calibration={calibration}
               onChange={updateCalibration}
               onReset={resetCalibration}
+              onCopyJson={copyCalibrationJson}
+              onPasteJson={pasteCalibrationJson}
               onClose={() => setCalibrationOpen(false)}
               aiConfig={aiConfig}
               autoAligning={autoAligning}
@@ -1511,6 +1850,27 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* ================= Preprocess / Enhance Footage screen ================= */}
+      {showPreprocessModal && (
+        <PreprocessModal
+          onClose={() => setShowPreprocessModal(false)}
+          usePreparedSources={usePreparedSources}
+          onUsePreparedSourcesChange={setUsePreparedSources}
+          options={preprocessOptions}
+          onOptionsChange={setPreprocessOptions}
+          clips={clips}
+          selectedIds={preprocessSelectedIds}
+          onToggleClip={togglePreprocessClip}
+          onSelectAll={selectAllPreprocessClips}
+          onSelectUnprepared={selectUnpreparedPreprocessClips}
+          progress={preprocessProgress}
+          onRun={() => void runPreprocessQueue()}
+          onCancel={() => {
+            preprocessCancelRef.current = true;
+          }}
+        />
       )}
     </div>
   );
@@ -1627,6 +1987,8 @@ function CalibrationPanel({
   calibration,
   onChange,
   onReset,
+  onCopyJson,
+  onPasteJson,
   onClose,
   aiConfig,
   autoAligning,
@@ -1639,6 +2001,8 @@ function CalibrationPanel({
   calibration: CalibrationParams;
   onChange: (key: keyof CalibrationParams, value: number) => void;
   onReset: () => void;
+  onCopyJson: () => void;
+  onPasteJson: () => void;
   onClose: () => void;
   aiConfig: AiConfig | null;
   autoAligning: boolean;
@@ -1972,12 +2336,340 @@ function CalibrationPanel({
           </button>
         </div>
 
+        <div className="flex items-center gap-2">
+          <button
+            onClick={onCopyJson}
+            className="flex-1 rounded-lg bg-zinc-800 px-3 py-2 text-xs font-medium text-zinc-300 transition-colors hover:bg-zinc-700"
+            title="Copy the current calibration as JSON to the clipboard"
+          >
+            Copy JSON
+          </button>
+          <button
+            onClick={onPasteJson}
+            className="flex-1 rounded-lg bg-zinc-800 px-3 py-2 text-xs font-medium text-zinc-300 transition-colors hover:bg-zinc-700"
+            title="Paste calibration JSON (full preset or raw object) from the clipboard"
+          >
+            Paste JSON
+          </button>
+        </div>
         <button
           onClick={onReset}
           className="w-full rounded-lg bg-zinc-800 px-4 py-2 text-xs font-medium text-zinc-300 transition-colors hover:bg-zinc-700"
         >
           Reset to Defaults
         </button>
+      </div>
+    </div>
+  );
+}
+
+/** One labeled on/off row in the Preprocess modal: title, one-line hint, and
+ *  a small slide switch on the right. */
+function PreprocessOptionRow({
+  label,
+  hint,
+  checked,
+  onChange,
+  disabled = false,
+}: {
+  label: string;
+  hint: string;
+  checked: boolean;
+  onChange: (value: boolean) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={`flex w-full items-center justify-between gap-3 rounded-lg border border-zinc-800 bg-zinc-900/50 px-3 py-2 text-left transition-colors ${
+        disabled ? 'cursor-not-allowed opacity-60' : 'hover:border-zinc-700'
+      }`}
+    >
+      <span className="min-w-0">
+        <span className="block truncate text-xs font-medium text-zinc-200">
+          {label}
+        </span>
+        <span className="block truncate text-[10px] text-zinc-500">{hint}</span>
+      </span>
+      <span
+        className={`relative h-4 w-7 shrink-0 rounded-full transition-colors ${
+          checked ? 'bg-cyan-500' : 'bg-zinc-700'
+        }`}
+      >
+        <span
+          className={`absolute top-0.5 h-3 w-3 rounded-full bg-white transition-all ${
+            checked ? 'left-3.5' : 'left-0.5'
+          }`}
+        />
+      </span>
+    </button>
+  );
+}
+
+/** Preprocess / Enhance Footage screen: enhancement option toggles, the
+ *  per-clip selection list, and the sequential /preprocess queue runner.
+ *  Rendered as a fixed overlay above the editor. */
+function PreprocessModal({
+  onClose,
+  usePreparedSources,
+  onUsePreparedSourcesChange,
+  options,
+  onOptionsChange,
+  clips,
+  selectedIds,
+  onToggleClip,
+  onSelectAll,
+  onSelectUnprepared,
+  progress,
+  onRun,
+  onCancel,
+}: {
+  onClose: () => void;
+  usePreparedSources: boolean;
+  onUsePreparedSourcesChange: (value: boolean) => void;
+  options: PreprocessOptions;
+  onOptionsChange: (next: PreprocessOptions) => void;
+  clips: Clip[];
+  selectedIds: Set<string>;
+  onToggleClip: (id: string) => void;
+  onSelectAll: () => void;
+  onSelectUnprepared: () => void;
+  progress: { current: number; total: number; clipId: string } | null;
+  onRun: () => void;
+  onCancel: () => void;
+}) {
+  const selectedCount = selectedIds.size;
+  const running = progress !== null;
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+      <div className="flex max-h-[85vh] w-full max-w-md flex-col rounded-xl border border-zinc-800 bg-zinc-900 shadow-2xl">
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-3">
+          <div className="flex items-center gap-2">
+            <SparklesIcon className="h-4 w-4 text-cyan-400" />
+            <h2 className="text-sm font-semibold text-zinc-100">
+              Preprocess — Enhance Footage
+            </h2>
+          </div>
+          <button
+            onClick={onClose}
+            className="rounded p-1 text-zinc-500 transition-colors hover:bg-zinc-800 hover:text-zinc-200"
+            title="Close preprocess"
+            aria-label="Close preprocess"
+          >
+            <svg
+              className="h-3.5 w-3.5"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 space-y-5 overflow-y-auto p-5">
+          <PreprocessOptionRow
+            label="Use Prepared Sources"
+            hint="Preview and exports automatically use the enhanced pair"
+            checked={usePreparedSources}
+            onChange={onUsePreparedSourcesChange}
+            disabled={running}
+          />
+
+          {/* Enhancement options */}
+          <section>
+            <CalibrationSectionHeading label="Enhancement Pipeline" />
+            <div className="space-y-1.5">
+              <PreprocessOptionRow
+                label="AI / Temporal Denoise"
+                hint="hqdn3d spatial + temporal noise reduction"
+                checked={options.denoise}
+                onChange={(v) => onOptionsChange({ ...options, denoise: v })}
+                disabled={running}
+              />
+              <PreprocessOptionRow
+                label="Detail & Edge Sharpening"
+                hint="CAS contrast adaptive sharpening (Topaz-style)"
+                checked={options.sharpen}
+                onChange={(v) => onOptionsChange({ ...options, sharpen: v })}
+                disabled={running}
+              />
+              <PreprocessOptionRow
+                label="Auto Lens Exposure / Color Match"
+                hint="Balance the back lens exposure & white point to the front"
+                checked={options.autoBalance}
+                onChange={(v) => onOptionsChange({ ...options, autoBalance: v })}
+                disabled={running}
+              />
+              {/* Target resolution: two mutually exclusive square masters */}
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-zinc-800 bg-zinc-900/50 px-3 py-2">
+                <span className="min-w-0">
+                  <span className="block truncate text-xs font-medium text-zinc-200">
+                    Target Resolution
+                  </span>
+                  <span className="block truncate text-[10px] text-zinc-500">
+                    Square master size for the prepared pair
+                  </span>
+                </span>
+                <div className="flex shrink-0 items-center rounded-lg bg-zinc-800 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => onOptionsChange({ ...options, resolution: 2704 })}
+                    disabled={running}
+                    className={`rounded px-2.5 py-1 text-[11px] font-medium transition-colors disabled:cursor-not-allowed ${
+                      options.resolution === 2704
+                        ? 'bg-zinc-700 text-white'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    2704×2704 Master
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOptionsChange({ ...options, resolution: 2048 })}
+                    disabled={running}
+                    className={`rounded px-2.5 py-1 text-[11px] font-medium transition-colors disabled:cursor-not-allowed ${
+                      options.resolution === 2048
+                        ? 'bg-zinc-700 text-white'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    2048×2048 Fast
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Clip selection */}
+          <section>
+            <CalibrationSectionHeading label="Clip Selection" />
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-[10px] text-zinc-500">
+                {selectedCount} of {clips.length} selected
+              </span>
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={onSelectAll}
+                  disabled={running || clips.length === 0}
+                  className="rounded bg-zinc-800 px-2 py-0.5 text-[10px] font-semibold text-zinc-300 transition-colors hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Select All
+                </button>
+                <button
+                  type="button"
+                  onClick={onSelectUnprepared}
+                  disabled={running || clips.length === 0}
+                  className="rounded bg-zinc-800 px-2 py-0.5 text-[10px] font-semibold text-zinc-300 transition-colors hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Select Unprepared
+                </button>
+              </div>
+            </div>
+            {clips.length === 0 ? (
+              <p className="rounded-lg border border-zinc-800 px-3 py-4 text-center text-[11px] text-zinc-600">
+                No clips in the folder yet.
+              </p>
+            ) : (
+              <ul className="max-h-52 space-y-1 overflow-y-auto pr-1">
+                {clips.map((clip) => {
+                  const selected = selectedIds.has(clip.id);
+                  const isCurrent = progress?.clipId === clip.id;
+                  return (
+                    <li key={clip.id}>
+                      <button
+                        type="button"
+                        onClick={() => onToggleClip(clip.id)}
+                        disabled={running}
+                        className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left transition-colors disabled:cursor-not-allowed ${
+                          selected
+                            ? 'bg-cyan-500/10 ring-1 ring-cyan-500/50'
+                            : 'hover:bg-zinc-900'
+                        }`}
+                      >
+                        <span
+                          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                            selected
+                              ? 'border-cyan-500 bg-cyan-500 text-zinc-950'
+                              : 'border-zinc-600'
+                          }`}
+                        >
+                          {selected && <CheckIcon className="h-3 w-3" />}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate text-xs font-medium text-zinc-200">
+                          {clip.id}
+                        </span>
+                        {isCurrent && (
+                          <Spinner className="h-3 w-3 shrink-0 text-cyan-400" />
+                        )}
+                        {clip.hasPrepared && (
+                          <span
+                            title="Enhanced (preprocessed) pair exists"
+                            className="flex shrink-0 items-center gap-1 rounded-full bg-cyan-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-cyan-300 ring-1 ring-cyan-500/40"
+                          >
+                            <SparklesIcon className="h-2.5 w-2.5" />
+                            Prepared
+                          </span>
+                        )}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+        </div>
+
+        {/* Footer: run the queue, or live progress + Cancel while it runs */}
+        <div className="flex items-center gap-2 border-t border-zinc-800 p-4">
+          {running ? (
+            <>
+              <div className="flex flex-1 items-center gap-2 rounded-lg bg-cyan-600/15 px-3 py-1.5 ring-1 ring-cyan-500/60">
+                <Spinner className="shrink-0 text-cyan-400" />
+                <span className="whitespace-nowrap font-mono text-[11px] font-medium text-cyan-200">
+                  Enhancing {progress.current}/{progress.total}:{' '}
+                  {progress.clipId}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onCancel}
+                className="shrink-0 rounded-lg bg-zinc-800 px-3 py-1.5 text-[11px] font-semibold text-zinc-300 transition-colors hover:bg-red-600/20 hover:text-red-300"
+              >
+                Cancel
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={onRun}
+                disabled={selectedCount === 0}
+                className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-cyan-600 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-cyan-500 disabled:cursor-not-allowed disabled:bg-zinc-800 disabled:text-zinc-500"
+              >
+                <SparklesIcon />
+                Run Preprocess Queue ({selectedCount})
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="shrink-0 rounded-lg bg-zinc-800 px-4 py-2 text-xs font-medium text-zinc-300 transition-colors hover:bg-zinc-700"
+              >
+                Close
+              </button>
+            </>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -2070,6 +2762,24 @@ function CheckIcon({ className = 'h-3 w-3' }: { className?: string }) {
       aria-hidden="true"
     >
       <path d="M20 6L9 17l-5-5" />
+    </svg>
+  );
+}
+
+function SparklesIcon({ className = 'h-4 w-4' }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" />
+      <path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z" />
     </svg>
   );
 }

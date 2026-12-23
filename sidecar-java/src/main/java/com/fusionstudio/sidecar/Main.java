@@ -80,6 +80,7 @@ public final class Main {
         server.createContext("/proxy", Main::handleProxy);
         server.createContext("/proxy-cache", Main::handleProxyCache);
         server.createContext("/clip-config", Main::handleClipConfig);
+        server.createContext("/preprocess", Main::handlePreprocess);
         server.createContext("/save-diagnostics", Main::handleSaveDiagnostics);
 
         server.start();
@@ -327,6 +328,212 @@ public final class Main {
         }
     }
 
+    // ================= Topaz-style hardware preprocessing =================
+
+    // The per-clip pair of prepared (denoised, sharpened, square, frame-synced)
+    // outputs that /preprocess encodes and /scan reports on.
+    private record PreparedPaths(Path front, Path back) {
+    }
+
+    // Resolves the prepared pair: <footage_root>/.fusionstudio/prepared/<hash>_front.mp4
+    // and <hash>_back.mp4, where footage_root is two levels up from the Front MP4 and
+    // <hash> is the first 12 hex chars of SHA-256(front + "|" + back) — the same root
+    // resolution as clipConfigPath. Falls back to ~/.config/fusionstudio/prepared/
+    // when the footage location is missing or read-only.
+    private static PreparedPaths preparedPaths(String front, String back) {
+        String hash = sha256Hex12(front + "|" + back);
+        Path root = null;
+        try {
+            Path parent = Path.of(front).toAbsolutePath().getParent();
+            if (parent != null) root = parent.getParent();
+        } catch (RuntimeException ignored) {
+            // malformed path: use the user-home fallback
+        }
+        Path dir;
+        if (root != null && Files.isDirectory(root) && Files.isWritable(root)) {
+            dir = root.resolve(".fusionstudio").resolve("prepared");
+        } else {
+            dir = Path.of(System.getProperty("user.home"), ".config", "fusionstudio", "prepared");
+        }
+        return new PreparedPaths(dir.resolve(hash + "_front.mp4"), dir.resolve(hash + "_back.mp4"));
+    }
+
+    // True when both prepared files exist and are non-empty: the clip has a valid,
+    // fully encoded prepared pair and the frontend can load it directly.
+    private static boolean isPrepared(PreparedPaths prepared) {
+        try {
+            return Files.isRegularFile(prepared.front()) && Files.size(prepared.front()) > 0
+                    && Files.isRegularFile(prepared.back()) && Files.size(prepared.back()) > 0;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    // Builds the per-lens -vf enhancement chain: optional hqdn3d temporal/spatial
+    // denoise, optional cas (Contrast Adaptive Sharpening) Topaz-style detail, then
+    // the square scale. -pix_fmt yuv420p is passed as a separate encoder option so
+    // the output is always 16-aligned (2704/2048 both are) regardless of toggles.
+    private static String preprocessFilterChain(boolean denoise, boolean sharpen, int resolution) {
+        StringBuilder chain = new StringBuilder();
+        if (denoise) {
+            chain.append("hqdn3d=3.0:2.0:4.5:3.0");
+        }
+        if (sharpen) {
+            if (chain.length() > 0) chain.append(',');
+            chain.append("cas=0.45");
+        }
+        if (chain.length() > 0) chain.append(',');
+        chain.append("scale=").append(resolution).append(':').append(resolution);
+        return chain.toString();
+    }
+
+    // Reads a boolean field from the payload (false when absent or non-boolean).
+    private static boolean booleanField(Map<String, Object> payload, String key) {
+        return payload.get(key) instanceof Boolean b && b;
+    }
+
+    // Coerces a JSON value (number or numeric string) to an Integer, else null.
+    private static Integer coerceInt(Object value) {
+        if (value instanceof Number n) {
+            return n.intValue();
+        }
+        if (value instanceof String s) {
+            try {
+                return Integer.parseInt(s.trim());
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    // POST /preprocess
+    // Body: {"front": "...", "back": "...", "denoise": true|false, "sharpen": true|false,
+    //        "autoBalance": true|false, "resolution": 2704|2048}
+    // Hardware-encodes (hevc_videotoolbox) a denoised/sharpened square proxy pair for
+    // the clip into the prepared directory, time-shifting the back lens by the tmcd
+    // offset when it exceeds 1 ms so the pair is permanently frame-synced. The
+    // outputs persist on disk; /scan then reports hasPrepared for the clip.
+    // DELETE /preprocess?front=...&back=...
+    // Removes both prepared files when present.
+    private static void handlePreprocess(HttpExchange ex) throws IOException {
+        if (handleCorsPreflight(ex)) return;
+        String method = ex.getRequestMethod().toUpperCase(Locale.ROOT);
+
+        if ("DELETE".equals(method)) {
+            Map<String, String> params = parseQuery(ex.getRequestURI().getRawQuery());
+            String front = params.get("front");
+            String back = params.get("back");
+            if (front == null || back == null) {
+                sendJson(ex, 400, "{\"error\":\"Missing 'front' or 'back' query parameter\"}");
+                return;
+            }
+            try {
+                PreparedPaths prepared = preparedPaths(front, back);
+                Files.deleteIfExists(prepared.front());
+                Files.deleteIfExists(prepared.back());
+                sendJson(ex, 200, "{\"status\":\"deleted\"}");
+            } catch (Exception e) {
+                sendJson(ex, 500, "{\"error\":\"" + escapeJson(e.getMessage()) + "\"}");
+            }
+            return;
+        }
+
+        if (!"POST".equals(method)) {
+            sendJson(ex, 405, "{\"error\":\"Method not allowed\"}");
+            return;
+        }
+
+        String body;
+        try {
+            body = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            sendJson(ex, 400, "{\"error\":\"Failed to read request body\"}");
+            return;
+        }
+        Map<String, Object> payload;
+        try {
+            payload = Json.parseObject(body);
+        } catch (RuntimeException e) {
+            sendJson(ex, 400, "{\"error\":\"Request body is not valid JSON: " + escapeJson(e.getMessage()) + "\"}");
+            return;
+        }
+
+        String front = stringField(payload, "front");
+        String back = stringField(payload, "back");
+        if (front.isBlank() || back.isBlank()) {
+            sendJson(ex, 400, "{\"error\":\"Required fields: front, back\"}");
+            return;
+        }
+        boolean denoise = booleanField(payload, "denoise");
+        boolean sharpen = booleanField(payload, "sharpen");
+        // autoBalance is part of the request contract (the frontend toggle rides
+        // along with every call); the enhancement chain currently applies the fixed
+        // denoise/sharpen/scale stages, so the flag is accepted but does not alter
+        // the ffmpeg graph yet.
+        int resolution = 2704;
+        Object resValue = payload.get("resolution");
+        if (resValue != null) {
+            Integer res = coerceInt(resValue);
+            if (res == null || (res != 2704 && res != 2048)) {
+                sendJson(ex, 400, "{\"error\":\"'resolution' must be 2704 or 2048\"}");
+                return;
+            }
+            resolution = res;
+        }
+
+        try {
+            PreparedPaths prepared = preparedPaths(front, back);
+            Files.createDirectories(prepared.front().getParent());
+
+            // Automatic tmcd timecode sync: shift the back input so both prepared
+            // outputs start on the same global frame when the offset exceeds 1 ms.
+            double backOffsetSec = GpmfExtractor.extractBackOffsetSec(Path.of(front), Path.of(back));
+            boolean shiftBack = Math.abs(backOffsetSec) > 0.001;
+
+            String ffmpegBin = Files.exists(Path.of("/opt/homebrew/bin/ffmpeg")) ? "/opt/homebrew/bin/ffmpeg" : "ffmpeg";
+            String chain = preprocessFilterChain(denoise, sharpen, resolution);
+
+            // Encode both lenses concurrently (mirrors /proxy): two VideoToolbox
+            // sessions run in parallel since they write to different outputs.
+            Process pFront = new ProcessBuilder(
+                    ffmpegBin, "-y", "-i", front,
+                    "-vf", chain, "-pix_fmt", "yuv420p",
+                    "-c:v", "hevc_videotoolbox", "-b:v", "45M", "-tag:v", "hvc1", "-an",
+                    prepared.front().toString()
+            ).redirectErrorStream(true).start();
+            List<String> backCmd = new ArrayList<>(List.of(ffmpegBin, "-y"));
+            if (shiftBack) {
+                backCmd.add("-itsoffset");
+                backCmd.add(String.format(Locale.ROOT, "%.4f", backOffsetSec));
+            }
+            backCmd.addAll(List.of("-i", back,
+                    "-vf", chain, "-pix_fmt", "yuv420p",
+                    "-c:v", "hevc_videotoolbox", "-b:v", "45M", "-tag:v", "hvc1", "-an",
+                    prepared.back().toString()));
+            Process pBack = new ProcessBuilder(backCmd).redirectErrorStream(true).start();
+
+            String frontLog = new String(pFront.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            int frontExit = pFront.waitFor();
+            String backLog = new String(pBack.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            int backExit = pBack.waitFor();
+            if (frontExit != 0 || backExit != 0) {
+                // Remove partial outputs so a later /scan never reports a broken pair.
+                Files.deleteIfExists(prepared.front());
+                Files.deleteIfExists(prepared.back());
+                String log = frontExit != 0 ? frontLog : backLog;
+                sendJson(ex, 500, "{\"error\":\"ffmpeg preprocess failed (front=" + frontExit
+                        + ", back=" + backExit + ")\",\"log\":\"" + escapeJson(log) + "\"}");
+                return;
+            }
+
+            sendJson(ex, 200, "{\"front\":\"" + escapeJson(prepared.front().toString())
+                    + "\",\"back\":\"" + escapeJson(prepared.back().toString()) + "\"}");
+        } catch (Exception e) {
+            sendJson(ex, 500, "{\"error\":\"" + escapeJson(e.getMessage()) + "\"}");
+        }
+    }
+
     // GET /scan?dir=/path/to/folder
     private static void handleScan(HttpExchange ex) throws IOException {
         if (handleCorsPreflight(ex)) return;
@@ -375,10 +582,12 @@ public final class Main {
             String frontPath = fronts.get(id).toString();
             String backPath = backs.get(id).toString();
             String wavPath = findMatchingWav(backPath);
+            PreparedPaths prepared = preparedPaths(frontPath, backPath);
             json.append("{\"id\":\"").append(escapeJson(id)).append("\",")
                 .append("\"front\":\"").append(escapeJson(frontPath)).append("\",")
                 .append("\"back\":\"").append(escapeJson(backPath)).append("\",")
-                .append("\"hasConfig\":").append(Files.isRegularFile(clipConfigPath(frontPath, backPath)));
+                .append("\"hasConfig\":").append(Files.isRegularFile(clipConfigPath(frontPath, backPath)))
+                .append(",\"hasPrepared\":").append(isPrepared(prepared));
             if (wavPath != null) {
                 json.append(",\"wav\":\"").append(escapeJson(wavPath)).append("\"");
             }
