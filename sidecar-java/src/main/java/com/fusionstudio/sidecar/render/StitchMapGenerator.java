@@ -54,7 +54,7 @@ public final class StitchMapGenerator {
                     1.0, 1.0,
                     0.5, 0.5,
                     0.5, 0.5,
-                    0.5, 0.5);
+                    0.453, 0.453);
         }
     }
 

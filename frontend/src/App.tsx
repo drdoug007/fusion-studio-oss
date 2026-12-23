@@ -1426,6 +1426,16 @@ export default function App() {
                 </p>
               </div>
             )}
+            {selectedClip && !proxyPaths && (
+              <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-black/60">
+                <div className="flex items-center gap-2.5 rounded-lg border border-zinc-800 bg-zinc-950/90 px-4 py-3 shadow-lg">
+                  <Spinner className="h-4 w-4 text-blue-400" />
+                  <span className="text-xs font-medium text-zinc-300">
+                    Generating fast preview proxy…
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
 
           {calibrationOpen && (

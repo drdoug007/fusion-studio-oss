@@ -261,8 +261,8 @@ export const DEFAULT_CALIBRATION: CalibrationParams = {
     frontCenterY: 0.5,
     backCenterX: 0.5,
     backCenterY: 0.5,
-    frontRadius: 0.5,
-    backRadius: 0.5,
+    frontRadius: 0.453,
+    backRadius: 0.453,
     edgeLift: 0.0,
     backSat: 1.0,
 };
