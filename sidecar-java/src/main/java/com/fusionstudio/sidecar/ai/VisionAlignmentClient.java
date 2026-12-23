@@ -35,13 +35,14 @@ public final class VisionAlignmentClient {
 
     private static final String SYSTEM_PROMPT = """
             You are calibrating a GoPro Fusion dual-fisheye 360 camera stitch.
-            Given the current calibration JSON, numeric seam diagnostics (lumaRatio = frontLuma/backLuma, verticalShiftPx across the 90-degree seam), and optional seam crop images:
-            Step 1 - Scene lighting: From the seam images, first identify the lighting as one of "outdoor bright sun", "outdoor overcast/soft", "indoor lighting", or "night/low-light", and adapt exposure and color balance to it. In bright outdoor sun (where lens flare occurs) avoid aggressive backRedGain/backBlueGain tint shifts; in high-contrast sun/shade or indoor scenes a higher backGain lift is acceptable to open up shadows.
-            Step 2 - Regression check: When the payload provides "previousCalibration" and "previousImages", compare the Before seam images (the first two images) against the Current seam images (the last two images) to detect improvement or color-cast regression, and roll back any slider value that worsened the seam.
-            When previousCalibration is present (pass 2+) and no userFeedback requests a color/exposure adjustment, keep backRedGain, backGreenGain, backBlueGain, and backSat unchanged from calibration and only refine geometry (backPitchDeg, backYawDeg, backRollDeg, featherDeg, lensFovDeg).
+            Given the current calibration JSON, numeric seam diagnostics (lumaRatio = frontLuma/backLuma, verticalShiftPx across the 90-degree seam), and optional seam crop images, work in exactly one of two modes:
+            Mode A - Geometry-only alignment (no userFeedback): Color is matched deterministically from the measured seam metrics, so leave every color channel at its current calibration value (echo backGain, backRedGain, backGreenGain, backBlueGain, and backSat back unchanged). Focus strictly on geometric seam alignment: horizon continuity, roofline and building-edge continuity, vertical pole alignment (backPitchDeg, backYawDeg, backRollDeg), and the width and softness of the blend zone (featherDeg, lensFovDeg).
+            Mode B - User feedback (userFeedback present): The user explicitly asked for an adjustment, so apply it directly, adjusting any requested color (backGain, backRedGain, backGreenGain, backBlueGain, backSat) and/or geometry (backPitchDeg, backYawDeg, backRollDeg, featherDeg, lensFovDeg) parameters. In bright outdoor sun (where lens flare occurs) avoid aggressive backRedGain/backBlueGain tint shifts; in high-contrast sun/shade or indoor scenes a higher backGain lift is acceptable to open up shadows.
+            Regression check: When the payload provides "previousCalibration" and "previousImages", compare the Before seam images (the first two images) against the Current seam images (the last two images) and roll back any slider value that worsened the seam; in Mode A roll back geometry only.
+            Scene lighting: Identify the lighting as one of "outdoor bright sun", "outdoor overcast/soft", "indoor lighting", or "night/low-light"; use it to prefix "notes" and sanity-check the feather width.
             Return ONLY a valid JSON object with adjusted values inside safe bounds:
             {"lensFovDeg": number (185..205), "featherDeg": number (4..25), "backYawDeg": number (-10..10), "backPitchDeg": number (-10..10), "backRollDeg": number (-10..10), "backGain": number (0.6..1.4), "backRedGain": number (0.7..1.3), "backGreenGain": number (0.85..1.15), "backBlueGain": number (0.7..1.3), "backSat": number (0.80..1.35), "notes": "short explanation"}
-            Keep "notes" under 15 words and prefix it with the detected lighting tag, e.g. "[Outdoor Sun] Balanced shadow exposure & neutral sky". Do not wrap the JSON in markdown fences or extra prose.
+            Keep "notes" under 15 words and prefix it with the detected lighting tag, e.g. "[Outdoor Sun] Horizon and rooflines aligned". Do not wrap the JSON in markdown fences or extra prose.
             """;
 
     private final HttpClient httpClient = HttpClient.newBuilder()
@@ -154,10 +155,12 @@ public final class VisionAlignmentClient {
     }
 
     /**
-     * Builds the current user turn's content: the visual feedback the user typed
-     * (placed prominently so the model adjusts yaw/pitch/roll/fov/feather/gain
-     * to what the user actually sees), then the numeric calibration + seam
-     * diagnostics. The base64 crops are deliberately kept out of the text and
+     * Builds the current user turn's content: when the user typed feedback it
+     * is placed prominently in front of a Mode B directive (apply the requested
+     * color/geometry adjustment directly); when no feedback was given a Mode A
+     * directive is sent instead (geometry-only alignment, color channels kept
+     * at their measured values). The numeric calibration + seam diagnostics
+     * always follow. The base64 crops are deliberately kept out of the text and
      * sent as image_url parts instead, so they never leak into the prompt as
      * opaque tokens.
      *
@@ -174,20 +177,23 @@ public final class VisionAlignmentClient {
         String feedbackText = (feedback instanceof String s && !s.isBlank()) ? s.strip() : null;
         if (feedbackText != null) {
             text.append("User visual feedback: ").append(feedbackText).append("\n")
-                    .append("The user explicitly asked for this adjustment—apply it directly instead of keeping current values.\n\n");
+                    .append("Mode B (user feedback): the user explicitly asked for this adjustment—apply it directly, ")
+                    .append("to any requested color or geometry parameter, instead of keeping current values.\n\n");
+            text.append("backYawDeg controls horizontal overlap/gap, backPitchDeg controls the vertical step, ")
+                    .append("backRollDeg controls rotational tilt, lensFovDeg/featherDeg control the blend, and ")
+                    .append("backGain/backRedGain/backBlueGain control the back lens exposure and white balance. ");
+        } else {
+            text.append("Mode A (geometry only): color is already matched deterministically from the measured seam metrics, ")
+                    .append("so keep backGain, backRedGain, backGreenGain, backBlueGain, and backSat exactly at their current calibration values. ")
+                    .append("Focus strictly on geometric seam alignment: horizon continuity, rooflines, vertical poles, and feather width. ");
+            text.append("backYawDeg controls horizontal overlap/gap, backPitchDeg controls the vertical step, ")
+                    .append("backRollDeg controls rotational tilt, lensFovDeg/featherDeg control the blend. ");
         }
         List<Object> previousImages = asList(payload.get("previousImages"));
         boolean hasBefore = !previousImages.isEmpty();
-        text.append("Adjust the calibration to address that feedback. ")
-                .append("backYawDeg controls horizontal overlap/gap, backPitchDeg controls the vertical step, ")
-                .append("backRollDeg controls rotational tilt, lensFovDeg/featherDeg control the blend, and ")
-                .append("backGain/backRedGain/backBlueGain control the back lens exposure and white balance. ");
         if (hasBefore) {
             text.append("Compare the Before seam crops (first two images) against the Current seam crops ")
                     .append("(last two images) and roll back any slider that worsened the seam. ");
-            if (feedbackText == null) {
-                text.append("Keep backRedGain, backGreenGain, backBlueGain, and backSat locked to their current values; only adjust geometry if needed. ");
-            }
         }
         text.append("Current calibration and seam diagnostics:\n");
 

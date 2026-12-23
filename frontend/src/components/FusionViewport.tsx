@@ -69,14 +69,14 @@ export interface CalibrationParams {
 }
 
 /** Numeric seam diagnostics + crop snapshots returned by analyzeSeamMetrics().
- *  Ratios are the front/back luma means measured within the 16-pixel band
- *  adjacent to each vertical stitch seam, over well-exposed (12 < luma < 230)
- *  pixels only, so wide sky/sand gradients, vignette/black regions, and
- *  blown-out sun flare near or around the seam cannot skew them; the shift
- *  values are the best vertical alignment offset
- *  in pixels (searched over [-12, +12]) for the front vs. back lens columns on
- *  either side of the seam. The recommended fields convert those measurements
- *  into the exact physical corrections to apply. */
+ *  The per-seam luma ratios are front/back luma medians measured within the
+ *  20-pixel band adjacent to each vertical stitch seam, over well-exposed
+ *  (18 < luma < 225) pixels only; the shift values are the best vertical
+ *  alignment offset in pixels (searched over [-12, +12]) for the front vs. back
+ *  lens columns on either side of the seam. The recommended fields convert the
+ *  pooled front/back medians — which ignore a handful of blown-out sun-flare
+ *  edge pixels entirely, unlike a mean — into the exact physical corrections to
+ *  apply. */
 export interface SeamAnalysis {
     metrics: {
         leftLumaRatio: number;
@@ -85,7 +85,9 @@ export interface SeamAnalysis {
         rightVerticalShiftPx: number;
         recommendedBackGain: number;
         recommendedBackRedGain: number;
+        recommendedBackGreenGain: number;
         recommendedBackBlueGain: number;
+        recommendedBackSat: number;
         recommendedPitchDeltaDeg: number;
     };
     /** Data URLs for the left-seam and right-seam crops, in that order. */
@@ -97,11 +99,11 @@ const SEAM_CROP_PX = 256;
 /** Vertical offsets (in pixels) probed when searching for the best seam alignment. */
 const SEAM_SHIFT_RANGE = 12;
 /** Width (in pixels) of the band on each side of the crop centerline whose
- *  well-exposed (12 < luma < 230) pixels are measured (x = 112..127 and
- *  128..143 for the 256px crop), so that only the pixels actually touching the
+ *  well-exposed (18 < luma < 225) pixels are measured (x = 108..127 and
+ *  128..147 for the 256px crop), so that only the pixels actually touching the
  *  stitch seam count and vignette/black or blown-out flare regions can never
  *  skew the ratios. */
-const SEAM_EDGE_BAND_PX = 16;
+const SEAM_EDGE_BAND_PX = 20;
 
 /** Rec. 601 luma from raw 8-bit RGB, matching the sidecar's perception of
  *  "brightness" so the AI's luma-ratio diagnostics line up with the render. */
@@ -136,45 +138,67 @@ function readSeamCrop(renderer: THREE.WebGLRenderer, uCenter: number, vCenter: n
     return { data: imageData.data, dataUrl: off.toDataURL('image/png') };
 }
 
-/** Per-channel means (Rec. 601 luma plus raw red, green, and blue) over the
- *  well-exposed pixels in the SEAM_EDGE_BAND_PX-wide column band on one side
- *  of a seam crop's centerline, i.e. the pixels actually touching the stitch
- *  seam. Pixels with luma <= 12 (vignette/black) or luma >= 230 (blown-out sun
- *  flare) are skipped so neither can skew the front/back brightness and color
- *  ratios; green is the reference channel for the white-balance tint. */
-interface BandStats {
-    luma: number;
-    red: number;
-    green: number;
-    blue: number;
-    count: number;
+/** Per-sample values (Rec. 601 luma, raw red/green/blue, and chroma
+ *  saturation = max(R,G,B) - min(R,G,B)) for every well-exposed pixel in the
+ *  SEAM_EDGE_BAND_PX-wide column band on one side of a seam crop's centerline,
+ *  i.e. the pixels actually touching the stitch seam. Pixels with luma <= 18
+ *  (vignette/black) or luma >= 225 (blown-out sun flare) are skipped, and the
+ *  arrays are consumed by median(), so a few extreme flare pixels are ignored
+ *  entirely rather than skewing a per-channel mean. */
+interface BandSamples {
+    luma: number[];
+    red: number[];
+    green: number[];
+    blue: number[];
+    saturation: number[];
 }
 
-function halfBandStats(crop: SeamCrop, side: 'left' | 'right'): BandStats {
+function halfBandSamples(crop: SeamCrop, side: 'left' | 'right'): BandSamples {
     const { data } = crop;
     const xStart = side === 'left'
         ? SEAM_CROP_PX / 2 - SEAM_EDGE_BAND_PX
         : SEAM_CROP_PX / 2;
-    let lumaSum = 0;
-    let redSum = 0;
-    let greenSum = 0;
-    let blueSum = 0;
-    let count = 0;
+    const samples: BandSamples = { luma: [], red: [], green: [], blue: [], saturation: [] };
     for (let y = 0; y < SEAM_CROP_PX; y++) {
         const rowBase = y * SEAM_CROP_PX * 4;
         for (let x = xStart; x < xStart + SEAM_EDGE_BAND_PX; x++) {
             const idx = rowBase + x * 4;
             const luma = lumaAt(data, idx);
-            if (luma <= 12 || luma >= 230) continue; // black or blown-out flare pixels would skew the ratio
-            lumaSum += luma;
-            redSum += data[idx];
-            greenSum += data[idx + 1];
-            blueSum += data[idx + 2];
-            count += 1;
+            if (!(luma > 18 && luma < 225)) continue; // black or blown-out flare pixels
+            const r = data[idx];
+            const g = data[idx + 1];
+            const b = data[idx + 2];
+            samples.luma.push(luma);
+            samples.red.push(r);
+            samples.green.push(g);
+            samples.blue.push(b);
+            samples.saturation.push(Math.max(r, g, b) - Math.min(r, g, b));
         }
     }
-    const n = Math.max(count, 1);
-    return { luma: lumaSum / n, red: redSum / n, green: greenSum / n, blue: blueSum / n, count };
+    return samples;
+}
+
+/** 50th percentile (median) of a numeric array — robust to a handful of
+ *  extreme flare/black samples, unlike the mean. Returns 0 for an empty array. */
+function median(values: number[]): number {
+    if (values.length === 0) return 0;
+    const sorted = [...values].sort((a, b) => a - b);
+    const mid = sorted.length >> 1;
+    return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) * 0.5;
+}
+
+/** Concatenate one field (e.g. 'luma') across a group of sample sets, i.e. pool
+ *  the front side of both seams (or the back side of both seams) before taking
+ *  the median. */
+function poolField(field: keyof BandSamples, sets: BandSamples[]): number[] {
+    const out: number[] = [];
+    for (const set of sets) out.push(...set[field]);
+    return out;
+}
+
+/** Clamp a value into [lo, hi]. */
+function clamp(v: number, lo: number, hi: number): number {
+    return Math.min(hi, Math.max(lo, v));
 }
 
 /** Mean luma of each row within the SEAM_EDGE_BAND_PX-wide column band on one
@@ -200,17 +224,6 @@ function halfRowProfiles(crop: SeamCrop, side: 'left' | 'right'): Float32Array {
 /** Search vertical offsets in [-SEAM_SHIFT_RANGE, +SEAM_SHIFT_RANGE] for the one
  *  that best aligns two 1D row profiles (minimum sum of absolute differences).
  *  Returns the winning offset in pixels. */
-// Narrow neutral band for the auto-align per-channel back-lens gain
-// recommendations. Tighter than the 0.88..1.12 band the sidecar enforces on AI
-// proposals, so repeated auto-align clicks drift gently toward neutral instead
-// of pushing the red/blue channels toward a purple or cyan cast.
-const AUTOALIGN_CHANNEL_GAIN_MIN = 0.92;
-const AUTOALIGN_CHANNEL_GAIN_MAX = 1.08;
-
-function clampAutoAlignChannelGain(gain: number): number {
-    return Math.min(AUTOALIGN_CHANNEL_GAIN_MAX, Math.max(AUTOALIGN_CHANNEL_GAIN_MIN, gain));
-}
-
 function bestVerticalShift(a: Float32Array, b: Float32Array): number {
     let bestShift = 0;
     let bestError = Infinity;
@@ -532,11 +545,11 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
             mat.uniforms.uMode.value = savedMode;
 
             // Left seam: left half = back lens, right half = front lens.
-            const leftBack = halfBandStats(leftCrop, 'left');
-            const leftFront = halfBandStats(leftCrop, 'right');
+            const leftBack = halfBandSamples(leftCrop, 'left');
+            const leftFront = halfBandSamples(leftCrop, 'right');
             // Right seam: left half = front lens, right half = back lens.
-            const rightFront = halfBandStats(rightCrop, 'left');
-            const rightBack = halfBandStats(rightCrop, 'right');
+            const rightFront = halfBandSamples(rightCrop, 'left');
+            const rightBack = halfBandSamples(rightCrop, 'right');
 
             const leftShift = bestVerticalShift(
                 halfRowProfiles(leftCrop, 'left'),
@@ -547,52 +560,57 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
                 halfRowProfiles(rightCrop, 'right'),
             );
 
-            // Physical corrections derived from the well-exposed seam-band
-            // measurements: the back-lens exposure gain that equalizes the
-            // measured front/back luma, the per-channel red/blue gains that
-            // equalize color temperature, and the pitch offset (in degrees)
-            // that cancels the vertical misalignment between the lens columns.
-            const rawBackGain =
-                calibration.backGain
-                * ((leftFront.luma / Math.max(leftBack.luma, 1)) + (rightFront.luma / Math.max(rightBack.luma, 1)))
-                * 0.5;
-            // Clamp so auto-align can never over- or under-expose the back lens.
-            const recommendedBackGain = Number((
-                Math.min(1.25, Math.max(0.85, rawBackGain))
-            ).toFixed(2));
-            // White balance relative to green: only the red/green and blue/green
-            // channel ratios (color temperature) are compared front vs. back,
-            // never absolute channel levels, so a bright blue sky in one lens
-            // can never be "corrected" into a purple cast.
-            const greenRelTint = (front: BandStats, back: BandStats, channel: 'red' | 'blue'): number =>
-                (front[channel] / Math.max(front.green, 1)) /
-                Math.max(back[channel] / Math.max(back.green, 1), 0.1);
-            const rawBackRedGain =
-                (greenRelTint(leftFront, leftBack, 'red') + greenRelTint(rightFront, rightBack, 'red')) * 0.5;
-            const rawBackBlueGain =
-                (greenRelTint(leftFront, leftBack, 'blue') + greenRelTint(rightFront, rightBack, 'blue')) * 0.5;
-            // Damp the step toward the raw target by 0.4 and clamp to the tight
-            // neutral band, so repeated clicks converge smoothly without ever
-            // turning the sky purple or under-exposing the back lens.
-            const recommendedBackRedGain = Number((
-                clampAutoAlignChannelGain(1.0 + (rawBackRedGain - 1.0) * 0.4)
-            ).toFixed(2));
-            const recommendedBackBlueGain = Number((
-                clampAutoAlignChannelGain(1.0 + (rawBackBlueGain - 1.0) * 0.4)
-            ).toFixed(2));
+            // Per-seam front/back luma ratio (median) as a diagnostic for the AI.
+            const leftLumaRatio = median(leftBack.luma) > 0
+                ? median(leftFront.luma) / median(leftBack.luma)
+                : 0;
+            const rightLumaRatio = median(rightBack.luma) > 0
+                ? median(rightFront.luma) / median(rightBack.luma)
+                : 0;
+
+            // Pool the front side of both seams and the back side of both seams,
+            // then take the median of each channel. The median ignores a handful
+            // of blown-out sun-flare edge pixels entirely, unlike the old means.
+            const frontMedLuma = median(poolField('luma', [leftFront, rightFront]));
+            const backMedLuma = median(poolField('luma', [leftBack, rightBack]));
+            const frontMedR = median(poolField('red', [leftFront, rightFront]));
+            const backMedR = median(poolField('red', [leftBack, rightBack]));
+            const frontMedG = median(poolField('green', [leftFront, rightFront]));
+            const backMedG = median(poolField('green', [leftBack, rightBack]));
+            const frontMedB = median(poolField('blue', [leftFront, rightFront]));
+            const backMedB = median(poolField('blue', [leftBack, rightBack]));
+            const frontMedSat = median(poolField('saturation', [leftFront, rightFront]));
+            const backMedSat = median(poolField('saturation', [leftBack, rightBack]));
+
+            // The exposure ratio the back lens needs to match the front; each
+            // per-channel gain divides that luma ratio out so only the color
+            // temperature — not absolute brightness — is corrected.
+            const lumaRatio = backMedLuma > 0 ? frontMedLuma / backMedLuma : 1;
+            const recommendedBackGain = Number(
+                clamp(frontMedLuma / Math.max(backMedLuma, 1), 0.80, 1.35).toFixed(2));
+            const recommendedBackRedGain = Number(
+                clamp((frontMedR / Math.max(backMedR, 1)) / lumaRatio, 0.88, 1.12).toFixed(2));
+            const recommendedBackGreenGain = Number(
+                clamp((frontMedG / Math.max(backMedG, 1)) / lumaRatio, 0.92, 1.08).toFixed(2));
+            const recommendedBackBlueGain = Number(
+                clamp((frontMedB / Math.max(backMedB, 1)) / lumaRatio, 0.88, 1.12).toFixed(2));
+            const recommendedBackSat = Number(
+                clamp(frontMedSat / Math.max(backMedSat, 1), 0.85, 1.25).toFixed(2));
             const recommendedPitchDeltaDeg = Number((
                 ((leftShift - rightShift) * 0.5) * (180 / renderer.domElement.height)
             ).toFixed(2));
 
             return {
                 metrics: {
-                    leftLumaRatio: leftBack.luma > 0 ? leftFront.luma / leftBack.luma : 0,
-                    rightLumaRatio: rightBack.luma > 0 ? rightFront.luma / rightBack.luma : 0,
+                    leftLumaRatio,
+                    rightLumaRatio,
                     leftVerticalShiftPx: leftShift,
                     rightVerticalShiftPx: rightShift,
                     recommendedBackGain,
                     recommendedBackRedGain,
+                    recommendedBackGreenGain,
                     recommendedBackBlueGain,
+                    recommendedBackSat,
                     recommendedPitchDeltaDeg,
                 },
                 images: [leftCrop.dataUrl, rightCrop.dataUrl],

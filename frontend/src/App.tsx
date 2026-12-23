@@ -53,6 +53,28 @@ const AUTO_ALIGN_KEYS = [
   'backSat',
 ] as const satisfies readonly (keyof CalibrationParams)[];
 
+type AutoAlignKey = (typeof AUTO_ALIGN_KEYS)[number];
+
+/** Geometric fields the VLM refines in both auto-align modes. */
+const GEOMETRY_ALIGN_KEYS = [
+  'lensFovDeg',
+  'featherDeg',
+  'backYawDeg',
+  'backPitchDeg',
+  'backRollDeg',
+] as const satisfies readonly AutoAlignKey[];
+
+/** Back-lens color fields matched deterministically from the measured seam
+ *  metrics when the user gives no feedback: those measured values become the
+ *  color baseline and the VLM only refines geometry on top. */
+const COLOR_MATCH_KEYS = [
+  'backGain',
+  'backRedGain',
+  'backGreenGain',
+  'backBlueGain',
+  'backSat',
+] as const satisfies readonly AutoAlignKey[];
+
 /** Shape of the sidecar's /auto-align response: the AI-proposed calibration
  *  numbers plus a short human-readable explanation. */
 interface AutoAlignResponse extends Partial<Record<(typeof AUTO_ALIGN_KEYS)[number], number>> {
@@ -959,14 +981,34 @@ export default function App() {
         calibration: { ...calibration },
         images: analysis.images,
       };
-      // Merge only the valid finite numeric proposals the sidecar returned.
-      // The auto-save effect persists this to the clip's preset (debounced).
+      // Merge: with no user feedback (button click) the deterministic color
+      // match from the measured seam metrics is the baseline and only the
+      // VLM's geometry adjustments apply; with explicit feedback the VLM's own
+      // color and geometry values apply directly. The auto-save effect
+      // persists this to the clip's preset (debounced).
       calibrationDirtyRef.current = true;
       dirtyClipIdRef.current = selectedClip?.id ?? null;
       setCalibration((prev) => {
         const next = { ...prev };
-        for (const key of AUTO_ALIGN_KEYS) {
+        // Deterministic color baseline measured from the seam metrics; used
+        // only for the button-click run (no explicit user feedback).
+        const measuredColor: Partial<Record<AutoAlignKey, number>> | undefined = feedback
+          ? undefined
+          : {
+              backGain: analysis.metrics.recommendedBackGain,
+              backRedGain: analysis.metrics.recommendedBackRedGain,
+              backGreenGain: analysis.metrics.recommendedBackGreenGain,
+              backBlueGain: analysis.metrics.recommendedBackBlueGain,
+              backSat: analysis.metrics.recommendedBackSat,
+            };
+        for (const key of GEOMETRY_ALIGN_KEYS) {
           const value = data[key];
+          if (typeof value === 'number' && Number.isFinite(value)) {
+            next[key] = value;
+          }
+        }
+        for (const key of COLOR_MATCH_KEYS) {
+          const value = measuredColor ? measuredColor[key] : data[key];
           if (typeof value === 'number' && Number.isFinite(value)) {
             next[key] = value;
           }
