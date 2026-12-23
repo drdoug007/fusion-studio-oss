@@ -104,21 +104,136 @@ function loadCalibration(): CalibrationParams {
   return DEFAULT_CALIBRATION;
 }
 
-/** Merge a raw /clip-config JSON payload over the factory defaults, keeping
- *  only finite numeric calibration fields. Returns null for the
- *  {"configured":false} sentinel or when the payload carries no usable fields. */
-function parseClipConfig(data: Record<string, unknown>): CalibrationParams | null {
+/** Easing curves an OverCapture keyframe may declare in the preset. The
+ *  viewport interpolates with smoothstep today; 'linear' is accepted so
+ *  hand-edited presets stay validatable. */
+type PresetKeyframeEasing = 'linear' | 'smoothstep';
+
+/** Serialized form of a CameraKeyframe inside the per-clip preset JSON. The
+ *  expanded spellings (timeSec/yawDeg/…) make the file self-describing; `id`
+ *  gives each key a stable identity and `easing` selects the curve into the
+ *  following key. */
+interface PresetKeyframe {
+  id: string;
+  timeSec: number;
+  yawDeg: number;
+  pitchDeg: number;
+  rollDeg: number;
+  fovDeg: number;
+  easing: PresetKeyframeEasing;
+}
+
+/** Full per-clip preset: the stitch calibration plus the OverCapture keyframe
+ *  move and the in/out trim range. */
+interface ClipPreset {
+  calibration: CalibrationParams;
+  keyframes: CameraKeyframe[];
+  trimRange: TrimRange;
+}
+
+/** Validate the persisted trim range; a null end means "to the end of the
+ *  clip". Returns null when the field is absent or malformed. */
+function parsePresetTrimRange(raw: unknown): TrimRange | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const t = raw as Record<string, unknown>;
+  const start = t.start;
+  const end = t.end;
+  if (typeof start !== 'number' || !Number.isFinite(start) || start < 0) return null;
+  if (end !== null && typeof end !== 'number') return null;
+  if (typeof end === 'number' && !Number.isFinite(end)) return null;
+  return { start, end };
+}
+
+/** Validate the persisted keyframe array, coercing each well-formed entry into
+ *  the in-memory CameraKeyframe shape. Entries missing any required field are
+ *  dropped; survivors are re-sorted by time to match the timeline invariant. */
+function parsePresetKeyframes(raw: unknown): CameraKeyframe[] {
+  if (!Array.isArray(raw)) return [];
+  const kfs: CameraKeyframe[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== 'object' || entry === null) continue;
+    const k = entry as Record<string, unknown>;
+    const timeSec = k.timeSec;
+    const yawDeg = k.yawDeg;
+    const pitchDeg = k.pitchDeg;
+    const rollDeg = k.rollDeg;
+    const fovDeg = k.fovDeg;
+    if (
+      typeof k.id !== 'string' ||
+      k.id === '' ||
+      typeof timeSec !== 'number' || !Number.isFinite(timeSec) ||
+      typeof yawDeg !== 'number' || !Number.isFinite(yawDeg) ||
+      typeof pitchDeg !== 'number' || !Number.isFinite(pitchDeg) ||
+      typeof rollDeg !== 'number' || !Number.isFinite(rollDeg) ||
+      typeof fovDeg !== 'number' || !Number.isFinite(fovDeg) ||
+      (k.easing !== 'linear' && k.easing !== 'smoothstep')
+    ) {
+      continue;
+    }
+    kfs.push({
+      time: timeSec,
+      yaw: yawDeg,
+      pitch: pitchDeg,
+      roll: rollDeg,
+      fovDeg,
+    });
+  }
+  kfs.sort((a, b) => a.time - b.time);
+  return kfs;
+}
+
+/** Serialize the in-memory keyframes into the preset's on-disk shape. Ids are
+ *  derived from the time-sorted order so repeated saves of the same move are
+ *  byte-stable; easing defaults to the viewport's smoothstep curve. */
+function toPresetKeyframes(kfs: CameraKeyframe[]): PresetKeyframe[] {
+  return [...kfs]
+    .sort((a, b) => a.time - b.time)
+    .map((k, i): PresetKeyframe => ({
+      id: `kf-${i}`,
+      timeSec: k.time,
+      yawDeg: k.yaw,
+      pitchDeg: k.pitch,
+      rollDeg: k.roll,
+      fovDeg: k.fovDeg,
+      easing: 'smoothstep',
+    }));
+}
+
+/** Parse a raw /clip-config payload into a full clip preset. Accepts both the
+ *  legacy flat preset (calibration fields at the top level) and the current
+ *  nested { calibration, keyframes, trimRange } form. Returns null for the
+ *  {"configured":false} sentinel or when the payload carries no usable state. */
+function parseClipConfig(raw: unknown): ClipPreset | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
+  const data = raw as Record<string, unknown>;
   if (data.configured === false) return null;
-  const merged: CalibrationParams = { ...DEFAULT_CALIBRATION };
-  let valid = false;
+
+  // Calibration fields may be nested under `calibration` (current format) or
+  // flat at the top level (legacy presets written before keyframes existed).
+  const nested = data.calibration;
+  const source =
+    typeof nested === 'object' && nested !== null && !Array.isArray(nested)
+      ? (nested as Record<string, unknown>)
+      : data;
+  const calibration: CalibrationParams = { ...DEFAULT_CALIBRATION };
+  let hasCalibration = false;
   for (const key of Object.keys(DEFAULT_CALIBRATION) as (keyof CalibrationParams)[]) {
-    const value = data[key];
+    const value = source[key];
     if (typeof value === 'number' && Number.isFinite(value)) {
-      merged[key] = value;
-      valid = true;
+      calibration[key] = value;
+      hasCalibration = true;
     }
   }
-  return valid ? merged : null;
+
+  const keyframes = parsePresetKeyframes(data.keyframes);
+  const trimRange = parsePresetTrimRange(data.trimRange);
+  if (!hasCalibration && keyframes.length === 0 && trimRange === null) return null;
+
+  return {
+    calibration,
+    keyframes,
+    trimRange: trimRange ?? { start: 0, end: null },
+  };
 }
 
 export default function App() {
@@ -221,6 +336,22 @@ export default function App() {
         // Non-fatal: a stale preset on disk will be overwritten by the next save.
       });
     }
+  };
+
+  // Keyframe edits (add/overwrite/clear) and trim-range changes are user
+  // interactions too: mark the preset dirty so the debounced auto-save
+  // persists them alongside the calibration. Programmatic resets use the raw
+  // setters and stay clean.
+  const handleKeyframesChange = (next: CameraKeyframe[]) => {
+    calibrationDirtyRef.current = true;
+    dirtyClipIdRef.current = selectedClip?.id ?? null;
+    setKeyframes(next);
+  };
+
+  const handleTrimRangeChange = (next: TrimRange) => {
+    calibrationDirtyRef.current = true;
+    dirtyClipIdRef.current = selectedClip?.id ?? null;
+    setTrimRange(next);
   };
 
   // Refresh the active AI model badge whenever the sidecar becomes reachable.
@@ -373,10 +504,11 @@ export default function App() {
     };
   }, [selectedClip, apiBaseUrl]);
 
-  // --- Per-clip calibration auto-load: fetch the selected clip's saved preset
-  // when it is selected. A saved preset merges over the factory defaults;
-  // anything else ({"configured":false}, corrupt data) resets to defaults.
-  // Either way the dirty flag is cleared so the load itself never schedules a
+  // --- Per-clip preset auto-load: fetch the selected clip's saved preset when
+  // it is selected and restore its calibration, OverCapture keyframes, and
+  // trim range (each falling back to its default when absent). Anything else
+  // ({"configured":false}, corrupt data) resets all three to defaults. Either
+  // way the dirty flag is cleared so the load itself never schedules a
   // redundant re-save. ---
   useEffect(() => {
     if (!selectedClip || !apiBaseUrl) return;
@@ -394,7 +526,11 @@ export default function App() {
         const saved = parseClipConfig(data);
         calibrationDirtyRef.current = false;
         dirtyClipIdRef.current = null;
-        setCalibration(saved ?? DEFAULT_CALIBRATION);
+        setCalibration(saved?.calibration ?? DEFAULT_CALIBRATION);
+        // Restore the OverCapture move and trim range with the calibration;
+        // presets that predate them fall back to the full-clip defaults.
+        setKeyframes(saved?.keyframes ?? []);
+        setTrimRange(saved?.trimRange ?? { start: 0, end: null });
         if (saved) {
           setClips((prev) =>
             prev.map((c) =>
@@ -416,10 +552,11 @@ export default function App() {
     };
   }, [selectedClip, apiBaseUrl]);
 
-  // --- Per-clip calibration auto-save: 400ms after the last user-driven
-  // change, POST the active params to the selected clip's preset file. The
-  // cleanup cancels the pending timer on every re-run, which is what produces
-  // the debounce; the dirty-flag/clip checks skip programmatic loads. ---
+  // --- Per-clip preset auto-save: 400ms after the last user-driven change
+  // (calibration, keyframes, or trim range), POST the full preset to the
+  // selected clip's preset file. The cleanup cancels the pending timer on
+  // every re-run, which is what produces the debounce; the dirty-flag/clip
+  // checks skip programmatic loads. ---
   useEffect(() => {
     const dirtyClipId = dirtyClipIdRef.current;
     if (!calibrationDirtyRef.current || dirtyClipId === null) return;
@@ -435,20 +572,24 @@ export default function App() {
         const res = await fetch(`${base}/clip-config?${params.toString()}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(calibration),
+          body: JSON.stringify({
+            calibration,
+            keyframes: toPresetKeyframes(keyframes),
+            trimRange,
+          }),
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         setClips((prev) =>
           prev.map((c) => (c.id === clip.id ? { ...c, hasConfig: true } : c)),
         );
       } catch {
-        setStatusMessage('Clip calibration save failed.');
+        setStatusMessage('Clip preset save failed.');
       }
     }, 400);
     return () => {
       window.clearTimeout(timer);
     };
-  }, [calibration, selectedClip, apiBaseUrl]);
+  }, [calibration, keyframes, trimRange, selectedClip, apiBaseUrl]);
 
   // --- Sidebar: pick a footage folder and scan it for paired clips ---
   const selectFolder = async () => {
@@ -680,9 +821,11 @@ export default function App() {
               `${apiBaseUrl}/clip-config?${cfgParams.toString()}`,
             );
             if (cfgRes.ok) {
-              const cfgData = (await cfgRes.json()) as Record<string, unknown>;
+              // parseClipConfig accepts both the legacy flat calibration JSON
+              // and the nested { calibration, keyframes, trimRange } preset.
+              const cfgData = (await cfgRes.json()) as unknown;
               const saved = parseClipConfig(cfgData);
-              if (saved) clipCalibration = saved;
+              if (saved) clipCalibration = saved.calibration;
             }
           } catch {
             // No preset / transient error: keep the active calibration fallback.
@@ -1077,9 +1220,9 @@ export default function App() {
                 mode={viewMode}
                 calibration={calibration}
                 keyframes={keyframes}
-                onKeyframesChange={setKeyframes}
+                onKeyframesChange={handleKeyframesChange}
                 trimRange={trimRange}
-                onTrimRangeChange={setTrimRange}
+                onTrimRangeChange={handleTrimRangeChange}
               />
             ) : (
               <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
