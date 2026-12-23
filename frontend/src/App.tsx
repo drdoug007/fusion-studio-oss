@@ -130,10 +130,11 @@ function loadCalibration(): CalibrationParams {
   return DEFAULT_CALIBRATION;
 }
 
-/** Easing curves an OverCapture keyframe may declare in the preset. The
- *  viewport interpolates with smoothstep today; 'linear' is accepted so
- *  hand-edited presets stay validatable. */
-type PresetKeyframeEasing = 'linear' | 'smoothstep';
+/** Easing curves an OverCapture keyframe may declare in the preset; the curve
+ *  applies from this key to the following one. 'smoothstep' (the viewport
+ *  default) eases in/out, 'linear' moves at constant speed, and 'hold' cuts
+ *  instantly at the next key. */
+type PresetKeyframeEasing = 'smoothstep' | 'linear' | 'hold';
 
 /** Serialized form of a CameraKeyframe inside the per-clip preset JSON. The
  *  expanded spellings (timeSec/yawDeg/…) make the file self-describing; `id`
@@ -192,7 +193,7 @@ function parsePresetKeyframes(raw: unknown): CameraKeyframe[] {
       typeof pitchDeg !== 'number' || !Number.isFinite(pitchDeg) ||
       typeof rollDeg !== 'number' || !Number.isFinite(rollDeg) ||
       typeof fovDeg !== 'number' || !Number.isFinite(fovDeg) ||
-      (k.easing !== 'linear' && k.easing !== 'smoothstep')
+      (k.easing !== 'smoothstep' && k.easing !== 'linear' && k.easing !== 'hold')
     ) {
       continue;
     }
@@ -202,6 +203,7 @@ function parsePresetKeyframes(raw: unknown): CameraKeyframe[] {
       pitch: pitchDeg,
       roll: rollDeg,
       fovDeg,
+      easing: k.easing as PresetKeyframeEasing,
     });
   }
   kfs.sort((a, b) => a.time - b.time);
@@ -221,7 +223,7 @@ function toPresetKeyframes(kfs: CameraKeyframe[]): PresetKeyframe[] {
       pitchDeg: k.pitch,
       rollDeg: k.roll,
       fovDeg: k.fovDeg,
-      easing: 'smoothstep',
+      easing: k.easing ?? 'smoothstep',
     }));
 }
 

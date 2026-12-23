@@ -42,6 +42,16 @@ public final class Main {
     private static final int MIN_DIM = 1280;
     private static final int MAX_DIM = 5760;
 
+    // OverCapture virtual-camera h_fov bounds (degrees): the 155° ceiling matches
+    // the viewport's widest zoom, the 30° floor keeps ffmpeg's v360@cam inside
+    // its valid range.
+    private static final double OVERCAPTURE_MIN_FOV_DEG = 30.0;
+    private static final double OVERCAPTURE_MAX_FOV_DEG = 155.0;
+
+    // Bake rate for the OverCapture camera curve, mirroring the viewport's
+    // buildOvercaptureCurve(30) so both exports agree frame for frame.
+    private static final int OVERCAPTURE_CURVE_FPS = 30;
+
     public static void main(String[] args) throws Exception {
         // CLI test mode: --dump-gpmf /path/to/GPFR0001.MP4
         if (args.length >= 2 && "--dump-gpmf".equals(args[0])) {
@@ -577,8 +587,10 @@ public final class Main {
     }
 
     // POST /export-overcapture?front=...&back=...&out=...&lensFovDeg=195
-    // Body: one "timeSec,yawDeg,pitchDeg,rollDeg,fovDeg" line per virtual camera keyframe.
-    // Optional resolution: width / height (pixels, default 1920x1080).
+    // Body: one "timeSec,yawDeg,pitchDeg,rollDeg,fovDeg[,easing]" line per virtual
+    // camera keyframe; the optional easing picks the curve into the next keyframe
+    // ("smoothstep" (default), "linear", or "hold"). Optional resolution: width /
+    // height (pixels, default 1920x1080).
     private static void handleExportOvercapture(HttpExchange ex) throws IOException {
         if (handleCorsPreflight(ex)) return;
         Map<String, String> params = parseQuery(ex.getRequestURI().getRawQuery());
@@ -605,26 +617,8 @@ public final class Main {
 
         Path cmdFile = Files.createTempFile("fusion_cmd_", ".txt");
         try {
-            StringBuilder script = new StringBuilder();
-            for (String line : body.split("\\R")) {
-                String[] parts = line.split(",", -1);
-                if (parts.length < 5) continue;
-                String timeSec = parts[0].trim();
-                String yaw = parts[1].trim();
-                String pitch = parts[2].trim();
-                String roll = parts[3].trim();
-                String fov = parts[4].trim();
-                if (timeSec.isEmpty() || yaw.isEmpty() || pitch.isEmpty() || roll.isEmpty() || fov.isEmpty()) {
-                    continue;
-                }
-                double tVal = Double.parseDouble(timeSec) - startOffset;
-                if (tVal < 0) continue;
-                script.append(String.format(
-                                "%.6f v360@cam yaw %s, v360@cam pitch %s, v360@cam roll %s, v360@cam h_fov %s;",
-                                tVal, yaw, pitch, roll, fov))
-                        .append('\n');
-            }
-            Files.writeString(cmdFile, script.toString());
+            String script = buildOvercaptureCurve(body, startOffset);
+            Files.writeString(cmdFile, script);
 
             String bitrate = Math.max(20, Math.round((width * (long) height) / 122880.0)) + "M";
             var cal = parseCalibration(params);
@@ -716,6 +710,104 @@ public final class Main {
                 // best-effort cleanup
             }
         }
+    }
+
+    // One OverCapture virtual-camera keyframe parsed from the /export-overcapture
+    // body: "timeSec,yawDeg,pitchDeg,rollDeg,fovDeg[,easing]". The optional easing
+    // selects the curve into the following keyframe: "hold" freezes this key's
+    // framing until an instant cut, "linear" interpolates at constant speed, and
+    // anything else (the default) is the viewport's smoothstep ease-in/out.
+    private record OvercaptureKeyframe(double timeSec, double yawDeg, double pitchDeg,
+                                       double rollDeg, double fovDeg, String easing) {
+    }
+
+    // Bakes the keyframe body into the ffmpeg v360@cam sendcmd script: samples the
+    // camera at OVERCAPTURE_CURVE_FPS from t=0 to the last keyframe, easing each
+    // segment [k0, k1] with k0's curve exactly like the viewport's sampleKeyframes
+    // (yaw always takes the shortest angular path), and clamps h_fov to
+    // [OVERCAPTURE_MIN_FOV_DEG, OVERCAPTURE_MAX_FOV_DEG]. ffmpeg holds the final
+    // commanded state for the rest of the clip, so no commands are needed past the
+    // last keyframe.
+    private static String buildOvercaptureCurve(String body, double startOffset) {
+        List<OvercaptureKeyframe> kfs = new ArrayList<>();
+        for (String line : body.split("\\R")) {
+            String[] parts = line.split(",", -1);
+            if (parts.length < 5) continue;
+            String timeSec = parts[0].trim();
+            String yaw = parts[1].trim();
+            String pitch = parts[2].trim();
+            String roll = parts[3].trim();
+            String fov = parts[4].trim();
+            if (timeSec.isEmpty() || yaw.isEmpty() || pitch.isEmpty() || roll.isEmpty() || fov.isEmpty()) {
+                continue;
+            }
+            double t = Double.parseDouble(timeSec) - startOffset;
+            if (t < 0) continue;
+            String easing = parts.length >= 6 ? parts[5].trim().toLowerCase(Locale.ROOT) : "smoothstep";
+            kfs.add(new OvercaptureKeyframe(t, Double.parseDouble(yaw), Double.parseDouble(pitch),
+                    Double.parseDouble(roll), Double.parseDouble(fov), easing));
+        }
+        if (kfs.isEmpty()) return "";
+        kfs.sort(Comparator.comparingDouble(OvercaptureKeyframe::timeSec));
+
+        double last = kfs.getLast().timeSec();
+        double step = 1.0 / OVERCAPTURE_CURVE_FPS;
+        StringBuilder script = new StringBuilder();
+        for (double t = 0.0; t <= last + step / 2.0; t += step) {
+            OvercaptureKeyframe s = sampleOvercaptureKeyframes(kfs, Math.min(t, last));
+            double fov = Math.max(OVERCAPTURE_MIN_FOV_DEG, Math.min(OVERCAPTURE_MAX_FOV_DEG, s.fovDeg()));
+            script.append(String.format(Locale.ROOT,
+                            "%.6f v360@cam yaw %.4f, v360@cam pitch %.4f, v360@cam roll %.4f, v360@cam h_fov %.4f;",
+                            t, s.yawDeg(), s.pitchDeg(), s.rollDeg(), fov))
+                    .append('\n');
+        }
+        return script.toString();
+    }
+
+    // Viewport-matched camera sampling: before the first keyframe (and from the
+    // last one on) the surrounding key's state is returned; inside a segment the
+    // start key's easing shapes the interpolation toward the following key.
+    private static OvercaptureKeyframe sampleOvercaptureKeyframes(List<OvercaptureKeyframe> kfs, double time) {
+        OvercaptureKeyframe first = kfs.getFirst();
+        if (time <= first.timeSec()) return first;
+        OvercaptureKeyframe last = kfs.getLast();
+        if (time >= last.timeSec()) return last;
+
+        // Binary search for the pair of keyframes surrounding `time`
+        int lo = 0;
+        int hi = kfs.size() - 1;
+        while (lo + 1 < hi) {
+            int mid = (lo + hi) >>> 1;
+            if (kfs.get(mid).timeSec() <= time) lo = mid;
+            else hi = mid;
+        }
+
+        OvercaptureKeyframe a = kfs.get(lo);
+        OvercaptureKeyframe b = kfs.get(hi);
+        double span = b.timeSec() - a.timeSec();
+        double t = span > 1e-6 ? (time - a.timeSec()) / span : 0.0;
+
+        // 'hold' freezes `a`'s framing for the whole segment; the camera cuts to
+        // `b` exactly at b.time, so the next segment starts from there.
+        if ("hold".equals(a.easing())) {
+            return a;
+        }
+        double eased = "linear".equals(a.easing()) ? t : t * t * (3.0 - 2.0 * t);
+        return new OvercaptureKeyframe(
+                a.timeSec(),
+                shortestAngleLerp(a.yawDeg(), b.yawDeg(), eased),
+                a.pitchDeg() + (b.pitchDeg() - a.pitchDeg()) * eased,
+                a.rollDeg() + (b.rollDeg() - a.rollDeg()) * eased,
+                a.fovDeg() + (b.fovDeg() - a.fovDeg()) * eased,
+                a.easing());
+    }
+
+    // Linear interpolation along the shortest angular path so yaw never takes the
+    // long way around the 360° circle (mirrors the viewport's shortestAngleLerp).
+    private static double shortestAngleLerp(double a, double b, double t) {
+        double diff = b - a;
+        double wrapped = ((diff % 360.0) + 540.0) % 360.0 - 180.0; // shortest signed delta in [-180, 180)
+        return a + wrapped * t;
     }
 
     // -ss and -itsoffset are per-input options, so each must be repeated before the

@@ -22,6 +22,11 @@ export interface TelemetryData {
     backOffsetSec?: number;
 }
 
+/** Easing curve applied from one keyframe to the following one.
+ *  'smoothstep' (the default) eases in/out, 'linear' moves at constant speed,
+ *  and 'hold' freezes this key's framing until an instant cut at the next key. */
+export type KeyframeEasing = 'smoothstep' | 'linear' | 'hold';
+
 /** A single virtual-camera keyframe for an OverCapture reframing move.
  *  All angular values are in degrees; `time` is seconds into the clip. */
 export interface CameraKeyframe {
@@ -30,11 +35,13 @@ export interface CameraKeyframe {
     pitch: number;
     roll: number;
     fovDeg: number;
+    /** Transition curve into the next keyframe; defaults to 'smoothstep'. */
+    easing?: KeyframeEasing;
 }
 
 /** Virtual-camera orientation without a timestamp — the shape returned by the
  *  viewport's imperative handle. */
-export type CameraState = Omit<CameraKeyframe, 'time'>;
+export type CameraState = Pick<CameraKeyframe, 'yaw' | 'pitch' | 'roll' | 'fovDeg'>;
 
 /** An in/out trim range on the timeline, in seconds into the clip. A `null` end
  *  means "to the end of the clip". */
@@ -312,6 +319,10 @@ const DEFAULT_FOV_DEG = 95;
 /** Keyframes within this many seconds of the playhead count as "the keyframe at
  *  the current time" and get overwritten instead of duplicated. */
 const KEYFRAME_MERGE_TOL_SEC = 0.02;
+/** The keyframe lane highlights the marker — and the OverCapture HUD shows the
+ *  inline Keyframe Inspector — while the playhead is within this many seconds
+ *  of a keyframe. */
+const KEYFRAME_ACTIVE_TOL_SEC = 0.15;
 
 const VERTEX_SHADER = `
   varying vec2 vUv;
@@ -335,7 +346,10 @@ function shortestAngleLerp(a: number, b: number, t: number): number {
 }
 
 /** Sample the virtual camera from a time-sorted keyframe list at a video timestamp.
- *  Yaw follows the shortest angular path; pitch/roll/FOV use smoothstep easing. */
+ *  Each segment eases from its start key `a` toward the following key `b` using
+ *  the curve declared on `a` ('hold' keeps `a`'s exact framing until the instant
+ *  cut at `b`, 'linear' interpolates at constant speed, and the default
+ *  'smoothstep' eases in/out). Yaw always follows the shortest angular path. */
 function sampleKeyframes(kfs: CameraKeyframe[], time: number): CameraState {
     if (kfs.length === 0) {
         return { yaw: 0, pitch: 0, roll: 0, fovDeg: DEFAULT_FOV_DEG };
@@ -362,11 +376,18 @@ function sampleKeyframes(kfs: CameraKeyframe[], time: number): CameraState {
     const span = b.time - a.time;
     const t = span > 1e-6 ? (time - a.time) / span : 0;
 
+    // 'hold' freezes `a`'s framing for the whole segment; the camera cuts to
+    // `b` exactly at b.time, so the next segment starts from there.
+    if ((a.easing ?? 'smoothstep') === 'hold') {
+        return { yaw: a.yaw, pitch: a.pitch, roll: a.roll, fovDeg: a.fovDeg };
+    }
+    const eased = a.easing === 'linear' ? t : smoothstep(t);
+
     return {
-        yaw: shortestAngleLerp(a.yaw, b.yaw, t),
-        pitch: a.pitch + (b.pitch - a.pitch) * smoothstep(t),
-        roll: a.roll + (b.roll - a.roll) * smoothstep(t),
-        fovDeg: a.fovDeg + (b.fovDeg - a.fovDeg) * smoothstep(t),
+        yaw: shortestAngleLerp(a.yaw, b.yaw, eased),
+        pitch: a.pitch + (b.pitch - a.pitch) * eased,
+        roll: a.roll + (b.roll - a.roll) * eased,
+        fovDeg: a.fovDeg + (b.fovDeg - a.fovDeg) * eased,
     };
 }
 
@@ -971,10 +992,11 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
     const handleWheel = (e: React.WheelEvent) => {
         if (mode !== 'overcapture') return;
         const cam = camStateRef.current;
+        // Wide 155° ceiling for Tiny Planet / wide-angle transitions.
         cam.fovRad = THREE.MathUtils.clamp(
             cam.fovRad + e.deltaY * 0.001,
-            THREE.MathUtils.degToRad(35),
-            THREE.MathUtils.degToRad(130)
+            THREE.MathUtils.degToRad(30),
+            THREE.MathUtils.degToRad(155)
         );
     };
 
@@ -1004,9 +1026,36 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
         onKeyframesChange?.(merged);
     };
 
+    /** Switch the transition curve (into the following key) of one keyframe. */
+    const setKeyframeEasing = (index: number, easing: KeyframeEasing) => {
+        onKeyframesChange?.(
+            keyframes.map((k, i) => (i === index ? { ...k, easing } : k)),
+        );
+    };
+
+    /** Delete a single keyframe by index. */
+    const deleteKeyframe = (index: number) => {
+        onKeyframesChange?.(keyframes.filter((_, i) => i !== index));
+    };
+
     const clearKeyframes = () => {
         onKeyframesChange?.([]);
     };
+
+    // --- Keyframe lane: the key within KEYFRAME_ACTIVE_TOL_SEC of the playhead
+    // (closest one wins) is "active" and gets its marker highlighted in amber ---
+    const activeKeyframeIndex = (() => {
+        let best = -1;
+        let bestDist = Infinity;
+        for (let i = 0; i < keyframes.length; i++) {
+            const dist = Math.abs(keyframes[i].time - currentTime);
+            if (dist <= KEYFRAME_ACTIVE_TOL_SEC && dist < bestDist) {
+                bestDist = dist;
+                best = i;
+            }
+        }
+        return best;
+    })();
 
     return (
         <div className="relative w-full h-full bg-black select-none overflow-hidden">
@@ -1076,19 +1125,34 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
                 </button>
 
                 <div className="relative flex-1">
-                    {mode === 'overcapture' && keyframes.length > 0 && (
-                        <div className="pointer-events-none absolute -top-3 left-0 right-0 h-3">
+                    {/* Keyframe Lane: a dedicated track above the scrubber with a
+                        diamond marker per keyframe; the marker nearest the
+                        playhead (within 0.15s) lights up amber. */}
+                    {mode === 'overcapture' && duration > 0 && (
+                        <div
+                            className="absolute -top-4 left-0 right-0 h-4"
+                            role="group"
+                            aria-label="Keyframe lane"
+                        >
+                            <div className="absolute top-1/2 left-0 right-0 h-px bg-zinc-700" aria-hidden="true" />
                             {keyframes.map((kf, i) => {
-                                const pct = duration > 0 ? (kf.time / duration) * 100 : 0;
+                                const pct = (kf.time / duration) * 100;
+                                const active = i === activeKeyframeIndex;
                                 return (
                                     <button
                                         key={`${kf.time}-${i}`}
                                         onClick={() => seekToKeyframe(kf.time)}
-                                        className="pointer-events-auto absolute bottom-0 h-2 w-2 -translate-x-1/2 rotate-45 rounded-[1px] bg-amber-400 ring-1 ring-amber-200/60 transition-transform hover:scale-125"
+                                        className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 px-0.5 text-sm leading-none transition-colors ${
+                                            active
+                                                ? 'text-amber-400'
+                                                : 'text-zinc-500 hover:text-amber-300'
+                                        }`}
                                         style={{ left: `${pct}%` }}
-                                        title={`Keyframe @ ${formatTime(kf.time)}`}
+                                        title={`Keyframe @ ${formatTime(kf.time)} (${kf.easing ?? 'smoothstep'})`}
                                         aria-label={`Jump to keyframe at ${formatTime(kf.time)}`}
-                                    />
+                                    >
+                                        ◆
+                                    </button>
                                 );
                             })}
                         </div>
@@ -1160,6 +1224,45 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
                         >
                             + Keyframe
                         </button>
+
+                        {/* Keyframe Inspector: appears while the playhead sits
+                            within 0.15s of a keyframe and edits that key. */}
+                        {activeKeyframeIndex >= 0 && (
+                            <div
+                                className="flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 py-1 shrink-0"
+                                role="group"
+                                aria-label="Keyframe inspector"
+                            >
+                                <span className="text-xs text-amber-400" aria-hidden="true">◆</span>
+                                {(
+                                    [
+                                        ['smoothstep', 'Smooth'],
+                                        ['linear', 'Linear'],
+                                        ['hold', 'Hold'],
+                                    ] as [KeyframeEasing, string][]
+                                ).map(([easing, label]) => (
+                                    <button
+                                        key={easing}
+                                        onClick={() => setKeyframeEasing(activeKeyframeIndex, easing)}
+                                        className={`rounded px-1.5 py-0.5 text-xs font-medium transition-colors ${
+                                            (keyframes[activeKeyframeIndex].easing ?? 'smoothstep') === easing
+                                                ? 'bg-amber-500 text-zinc-950'
+                                                : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
+                                        }`}
+                                    >
+                                        {label}
+                                    </button>
+                                ))}
+                                <button
+                                    onClick={() => deleteKeyframe(activeKeyframeIndex)}
+                                    title="Delete this keyframe"
+                                    className="rounded px-1.5 py-0.5 text-xs font-medium bg-red-600/70 text-white hover:bg-red-500 transition-colors"
+                                >
+                                    Delete Key
+                                </button>
+                            </div>
+                        )}
+
                         <button
                             onClick={clearKeyframes}
                             disabled={keyframes.length === 0}
