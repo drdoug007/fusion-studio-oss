@@ -22,6 +22,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.security.MessageDigest;
 import java.util.concurrent.Executors;
@@ -310,7 +311,15 @@ public final class Main {
         cmd.add("-i"); cmd.add(maps.backX().toString());
         cmd.add("-i"); cmd.add(maps.backY().toString());
         cmd.add("-i"); cmd.add(maps.alpha().toString());
-        // Input 7 (optional): 4-channel ambisonic WAV
+        // Inputs 7..8 (optional): radial edge-lift gain PGMs, pushing the
+        // ambisonic WAV to input 9 when the lift is active.
+        int wavInput = 7;
+        if (cal.edgeLift() > 0.0) {
+            cmd.add("-i"); cmd.add(maps.frontLift().toString());
+            cmd.add("-i"); cmd.add(maps.backLift().toString());
+            wavInput = 9;
+        }
+        // Input wavInput (optional): 4-channel ambisonic WAV
         if (wavPath != null) {
             if (startSec != null && !startSec.isBlank()) {
                 cmd.add("-ss");
@@ -320,8 +329,7 @@ public final class Main {
             cmd.add(wavPath);
         }
         cmd.add("-filter_complex");
-        cmd.add("[0:v][2:v][3:v]remap[f_eq];[1:v]colorchannelmixer=rr=" + cal.backGain() + ":gg=" + cal.backGain() + ":bb=" + cal.backGain()
-                + "[b_col];[b_col][4:v][5:v]remap,format=rgba[b_eq];[b_eq][6:v]alphamerge[b_alpha];[f_eq][b_alpha]overlay=0:0:format=auto[v]");
+        cmd.add(stitchFilterChain(cal, cal.edgeLift() > 0.0) + "[v]");
 
 
 
@@ -329,7 +337,7 @@ public final class Main {
         cmd.add("[v]");
         if (wavPath != null) {
             cmd.add("-map");
-            cmd.add("7:a");
+            cmd.add(wavInput + ":a");
         } else {
             cmd.add("-map");
             cmd.add("0:a?");
@@ -455,7 +463,15 @@ public final class Main {
             cmd.add("-i"); cmd.add(maps.backX().toString());
             cmd.add("-i"); cmd.add(maps.backY().toString());
             cmd.add("-i"); cmd.add(maps.alpha().toString());
-            // Input 7 (optional): 4-channel ambisonic WAV
+            // Inputs 7..8 (optional): radial edge-lift gain PGMs, pushing the
+            // ambisonic WAV to input 9 when the lift is active.
+            int wavInput = 7;
+            if (cal.edgeLift() > 0.0) {
+                cmd.add("-i"); cmd.add(maps.frontLift().toString());
+                cmd.add("-i"); cmd.add(maps.backLift().toString());
+                wavInput = 9;
+            }
+            // Input wavInput (optional): 4-channel ambisonic WAV
             if (wavPath != null) {
                 if (startOffset > 0) {
                     cmd.add("-ss");
@@ -465,15 +481,14 @@ public final class Main {
                 cmd.add(wavPath);
             }
             cmd.add("-filter_complex");
-            cmd.add("[0:v][2:v][3:v]remap[f_eq];[1:v]colorchannelmixer=rr=" + cal.backGain() + ":gg=" + cal.backGain() + ":bb=" + cal.backGain()
-                    + "[b_col];[b_col][4:v][5:v]remap,format=rgba[b_eq];[b_eq][6:v]alphamerge[b_alpha];[f_eq][b_alpha]overlay=0:0:format=auto"
+            cmd.add(stitchFilterChain(cal, cal.edgeLift() > 0.0)
                     + ",sendcmd=f=" + cmdFile + ",v360@cam=equirect:flat:w=" + width + ":h=" + height + ":h_fov=95:reset_rot=1[v]");
 
             cmd.add("-map");
             cmd.add("[v]");
             if (wavPath != null) {
                 cmd.add("-map");
-                cmd.add("7:a");
+                cmd.add(wavInput + ":a");
             } else {
                 cmd.add("-map");
                 cmd.add("0:a?");
@@ -688,6 +703,8 @@ public final class Main {
         putClamped(cal, proposal, "backPitchDeg", -10, 10);
         putClamped(cal, proposal, "backRollDeg", -10, 10);
         putClamped(cal, proposal, "backGain", 0.6, 1.4);
+        putClamped(cal, proposal, "backRedGain", 0.88, 1.12);
+        putClamped(cal, proposal, "backBlueGain", 0.88, 1.12);
 
         Object notes = proposal.get("notes");
         cal.put("notes", notes instanceof String s ? s : "");
@@ -949,6 +966,74 @@ public final class Main {
                 .replace("\t", "\\t");
     }
 
+    // Builds the ffmpeg filter chain for the front lens ([0:v]): the exposure gain
+    // folded into the per-channel rr/gg/bb white-balance mix plus an eq=saturation
+    // adjustment, each emitted only when it differs from neutral so the default
+    // pipeline stays untouched.
+    private static String frontColorChain(StitchMapGenerator.Calibration cal) {
+        StringBuilder chain = new StringBuilder();
+        // Locale.ROOT keeps the decimal point ASCII even under comma-decimal
+        // locales (e.g. de_DE), which would otherwise break the filter syntax.
+        if (cal.frontGain() != 1.0 || cal.frontRedGain() != 1.0 || cal.frontGreenGain() != 1.0 || cal.frontBlueGain() != 1.0) {
+            chain.append(String.format(Locale.ROOT, "colorchannelmixer=rr=%.3f:gg=%.3f:bb=%.3f",
+                    cal.frontGain() * cal.frontRedGain(),
+                    cal.frontGain() * cal.frontGreenGain(),
+                    cal.frontGain() * cal.frontBlueGain()));
+        }
+        if (cal.frontSat() != 1.0) {
+            if (chain.length() > 0) chain.append(',');
+            chain.append(String.format(Locale.ROOT, "eq=saturation=%.3f", cal.frontSat()));
+        }
+        return chain.toString();
+    }
+
+    // Builds the stitch filter graph shared by /export and /export-overcapture:
+    // color-correct each lens, remap both into the equirect output space with the
+    // precomputed X/Y PGMs, optionally apply the radial edge-lift gain maps, then
+    // feather-blend the back hemisphere over the front. When the lift is active,
+    // the gain PGMs (inputs 7/8) feed lut2 right after remap. lut2 requires both
+    // inputs to carry the same plane count, so each remap is converted to a
+    // planar RGB format (gbrp front / rgba back) and the PGM is converted to
+    // match: every channel is multiplied by gain = y/128 (128 = 1.0x), exactly
+    // like the shader's col.rgb *= 1.0 + uEdgeLift * pow(alpha / (PI/2), 2.0).
+    private static String stitchFilterChain(StitchMapGenerator.Calibration cal, boolean edgeLift) {
+        // The single quotes are part of the FFmpeg filtergraph syntax: they keep
+        // the commas inside clip() from being parsed as filter separators.
+        String frontTail = edgeLift
+                ? ",format=gbrp[fl];[7:v]format=gbrp[lf];[fl][lf]lut2='clip(x*(y/128),0,255)'[f_eq]"
+                : "[f_eq]";
+        String backTail = edgeLift
+                ? ",format=rgba[bl];[8:v]format=rgba[lb];[bl][lb]lut2='clip(x*(y/128),0,255)'[b_eq]"
+                : ",format=rgba[b_eq]";
+        return frontFilterHead(cal) + "[2:v][3:v]remap" + frontTail + ";"
+                + "[1:v]" + backColorChain(cal) + "[b_col];[b_col][4:v][5:v]remap" + backTail + ";"
+                + "[b_eq][6:v]alphamerge[b_alpha];[f_eq][b_alpha]overlay=0:0:format=auto";
+    }
+
+    // Builds the head of the filter graph for the front lens: a plain "[0:v]"
+    // passthrough when the gains/saturation are neutral, or "[0:v]<chain>[f_col];[f_col]"
+    // so downstream filters consume the color-corrected pad.
+    private static String frontFilterHead(StitchMapGenerator.Calibration cal) {
+        String chain = frontColorChain(cal);
+        return chain.isEmpty() ? "[0:v]" : "[0:v]" + chain + "[f_col];[f_col]";
+    }
+
+    // Builds the ffmpeg filter chain for the back lens ([1:v]): the exposure gain
+    // folded into the per-channel rr/gg/bb white-balance mix (always applied so the
+    // back stays matched to the front) plus an eq=saturation adjustment when it
+    // differs from neutral.
+    private static String backColorChain(StitchMapGenerator.Calibration cal) {
+        // Locale.ROOT: see frontColorChain — comma decimals break FFmpeg.
+        StringBuilder chain = new StringBuilder(String.format(Locale.ROOT, "colorchannelmixer=rr=%.3f:gg=%.3f:bb=%.3f",
+                cal.backGain() * cal.backRedGain(),
+                cal.backGain() * cal.backGreenGain(),
+                cal.backGain() * cal.backBlueGain()));
+        if (cal.backSat() != 1.0) {
+            chain.append(String.format(Locale.ROOT, ",eq=saturation=%.3f", cal.backSat()));
+        }
+        return chain.toString();
+    }
+
     private static StitchMapGenerator.Calibration parseCalibration(Map<String, String> params) {
         var d = StitchMapGenerator.Calibration.defaults();
         return new StitchMapGenerator.Calibration(
@@ -958,6 +1043,16 @@ public final class Main {
                 parseDoubleOrDefault(params.get("backPitchDeg"), d.backPitchDeg()),
                 parseDoubleOrDefault(params.get("backRollDeg"), d.backRollDeg()),
                 parseDoubleOrDefault(params.get("backGain"), d.backGain()),
+                parseDoubleOrDefault(params.get("backRedGain"), d.backRedGain()),
+                parseDoubleOrDefault(params.get("backGreenGain"), d.backGreenGain()),
+                parseDoubleOrDefault(params.get("backBlueGain"), d.backBlueGain()),
+                parseDoubleOrDefault(params.get("edgeLift"), d.edgeLift()),
+                parseDoubleOrDefault(params.get("frontGain"), d.frontGain()),
+                parseDoubleOrDefault(params.get("frontRedGain"), d.frontRedGain()),
+                parseDoubleOrDefault(params.get("frontGreenGain"), d.frontGreenGain()),
+                parseDoubleOrDefault(params.get("frontBlueGain"), d.frontBlueGain()),
+                parseDoubleOrDefault(params.get("frontSat"), d.frontSat()),
+                parseDoubleOrDefault(params.get("backSat"), d.backSat()),
                 parseDoubleOrDefault(params.get("frontCenterX"), d.frontCenterX()),
                 parseDoubleOrDefault(params.get("frontCenterY"), d.frontCenterY()),
                 parseDoubleOrDefault(params.get("backCenterX"), d.backCenterX()),

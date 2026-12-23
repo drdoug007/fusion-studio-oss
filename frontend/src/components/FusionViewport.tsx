@@ -39,19 +39,31 @@ export interface CalibrationParams {
     backPitchDeg: number;
     backRollDeg: number;
     backGain: number;
+    backRedGain: number;
+    backGreenGain: number;
+    backBlueGain: number;
+    frontGain: number;
+    frontRedGain: number;
+    frontGreenGain: number;
+    frontBlueGain: number;
+    frontSat: number;
     frontCenterX: number;
     frontCenterY: number;
     backCenterX: number;
     backCenterY: number;
     frontRadius: number;
     backRadius: number;
+    edgeLift: number;
+    backSat: number;
 }
 
 /** Numeric seam diagnostics + crop snapshots returned by analyzeSeamMetrics().
- *  Ratios are the front/back luma means measured within the 4-pixel band adjacent
- *  to each vertical stitch seam, so wide sky/sand gradients far from the seam
- *  cannot skew them; the shift values are the best vertical alignment offset in
- *  pixels (searched over [-12, +12]) for the front vs. back lens columns on
+ *  Ratios are the front/back luma means measured within the 16-pixel band
+ *  adjacent to each vertical stitch seam, over well-exposed (12 < luma < 230)
+ *  pixels only, so wide sky/sand gradients, vignette/black regions, and
+ *  blown-out sun flare near or around the seam cannot skew them; the shift
+ *  values are the best vertical alignment offset
+ *  in pixels (searched over [-12, +12]) for the front vs. back lens columns on
  *  either side of the seam. The recommended fields convert those measurements
  *  into the exact physical corrections to apply. */
 export interface SeamAnalysis {
@@ -61,6 +73,8 @@ export interface SeamAnalysis {
         leftVerticalShiftPx: number;
         rightVerticalShiftPx: number;
         recommendedBackGain: number;
+        recommendedBackRedGain: number;
+        recommendedBackBlueGain: number;
         recommendedPitchDeltaDeg: number;
     };
     /** Data URLs for the left-seam and right-seam crops, in that order. */
@@ -71,10 +85,12 @@ export interface SeamAnalysis {
 const SEAM_CROP_PX = 256;
 /** Vertical offsets (in pixels) probed when searching for the best seam alignment. */
 const SEAM_SHIFT_RANGE = 12;
-/** Width (in pixels) of the band on each side of the crop centerline whose luma
- *  is measured, so that only the pixels actually touching the stitch seam count
- *  and wide sky/sand gradients far from it cannot skew the ratios. */
-const SEAM_EDGE_BAND_PX = 4;
+/** Width (in pixels) of the band on each side of the crop centerline whose
+ *  well-exposed (12 < luma < 230) pixels are measured (x = 112..127 and
+ *  128..143 for the 256px crop), so that only the pixels actually touching the
+ *  stitch seam count and vignette/black or blown-out flare regions can never
+ *  skew the ratios. */
+const SEAM_EDGE_BAND_PX = 16;
 
 /** Rec. 601 luma from raw 8-bit RGB, matching the sidecar's perception of
  *  "brightness" so the AI's luma-ratio diagnostics line up with the render. */
@@ -109,21 +125,45 @@ function readSeamCrop(renderer: THREE.WebGLRenderer, uCenter: number, vCenter: n
     return { data: imageData.data, dataUrl: off.toDataURL('image/png') };
 }
 
-/** Mean luma of the SEAM_EDGE_BAND_PX-wide column band on one side of a seam
- *  crop's centerline, i.e. the pixels actually touching the stitch seam. */
-function halfMeanLuma(crop: SeamCrop, side: 'left' | 'right'): number {
+/** Per-channel means (Rec. 601 luma plus raw red, green, and blue) over the
+ *  well-exposed pixels in the SEAM_EDGE_BAND_PX-wide column band on one side
+ *  of a seam crop's centerline, i.e. the pixels actually touching the stitch
+ *  seam. Pixels with luma <= 12 (vignette/black) or luma >= 230 (blown-out sun
+ *  flare) are skipped so neither can skew the front/back brightness and color
+ *  ratios; green is the reference channel for the white-balance tint. */
+interface BandStats {
+    luma: number;
+    red: number;
+    green: number;
+    blue: number;
+    count: number;
+}
+
+function halfBandStats(crop: SeamCrop, side: 'left' | 'right'): BandStats {
     const { data } = crop;
     const xStart = side === 'left'
         ? SEAM_CROP_PX / 2 - SEAM_EDGE_BAND_PX
         : SEAM_CROP_PX / 2;
-    let sum = 0;
+    let lumaSum = 0;
+    let redSum = 0;
+    let greenSum = 0;
+    let blueSum = 0;
+    let count = 0;
     for (let y = 0; y < SEAM_CROP_PX; y++) {
         const rowBase = y * SEAM_CROP_PX * 4;
         for (let x = xStart; x < xStart + SEAM_EDGE_BAND_PX; x++) {
-            sum += lumaAt(data, rowBase + x * 4);
+            const idx = rowBase + x * 4;
+            const luma = lumaAt(data, idx);
+            if (luma <= 12 || luma >= 230) continue; // black or blown-out flare pixels would skew the ratio
+            lumaSum += luma;
+            redSum += data[idx];
+            greenSum += data[idx + 1];
+            blueSum += data[idx + 2];
+            count += 1;
         }
     }
-    return sum / (SEAM_EDGE_BAND_PX * SEAM_CROP_PX);
+    const n = Math.max(count, 1);
+    return { luma: lumaSum / n, red: redSum / n, green: greenSum / n, blue: blueSum / n, count };
 }
 
 /** Mean luma of each row within the SEAM_EDGE_BAND_PX-wide column band on one
@@ -149,6 +189,17 @@ function halfRowProfiles(crop: SeamCrop, side: 'left' | 'right'): Float32Array {
 /** Search vertical offsets in [-SEAM_SHIFT_RANGE, +SEAM_SHIFT_RANGE] for the one
  *  that best aligns two 1D row profiles (minimum sum of absolute differences).
  *  Returns the winning offset in pixels. */
+// Narrow neutral band for the auto-align per-channel back-lens gain
+// recommendations. Tighter than the 0.88..1.12 band the sidecar enforces on AI
+// proposals, so repeated auto-align clicks drift gently toward neutral instead
+// of pushing the red/blue channels toward a purple or cyan cast.
+const AUTOALIGN_CHANNEL_GAIN_MIN = 0.92;
+const AUTOALIGN_CHANNEL_GAIN_MAX = 1.08;
+
+function clampAutoAlignChannelGain(gain: number): number {
+    return Math.min(AUTOALIGN_CHANNEL_GAIN_MAX, Math.max(AUTOALIGN_CHANNEL_GAIN_MIN, gain));
+}
+
 function bestVerticalShift(a: Float32Array, b: Float32Array): number {
     let bestShift = 0;
     let bestError = Infinity;
@@ -174,12 +225,22 @@ export const DEFAULT_CALIBRATION: CalibrationParams = {
     backPitchDeg: 0.0,
     backRollDeg: 0.0,
     backGain: 1.0,
+    backRedGain: 1.0,
+    backGreenGain: 1.0,
+    backBlueGain: 1.0,
+    frontGain: 1.0,
+    frontRedGain: 1.0,
+    frontGreenGain: 1.0,
+    frontBlueGain: 1.0,
+    frontSat: 1.0,
     frontCenterX: 0.5,
     frontCenterY: 0.5,
     backCenterX: 0.5,
     backCenterY: 0.5,
     frontRadius: 0.5,
     backRadius: 0.5,
+    edgeLift: 0.20,
+    backSat: 1.0,
 };
 
 /** Imperative handle exposed by FusionViewport so the parent can read the live
@@ -430,11 +491,14 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
             }
 
             const savedFeather = mat.uniforms.uFeatherDeg.value as number;
+            const savedEdgeLift = mat.uniforms.uEdgeLift.value as number;
             const savedMode = mat.uniforms.uMode.value as number;
 
-            // Unfeathered equirectangular frame so each crop shows a single lens
-            // with no blend across the seam.
+            // Unfeathered, un-lifted equirectangular frame so each crop shows a
+            // single lens with no blend across the seam and no edge brightness
+            // correction contaminating the measured luma and channel means.
             mat.uniforms.uFeatherDeg.value = 0.0;
+            mat.uniforms.uEdgeLift.value = 0.0;
             mat.uniforms.uMode.value = 0;
             renderer.render(scene, camera);
 
@@ -442,14 +506,15 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
             const rightCrop = readSeamCrop(renderer, 0.75, 0.5);
 
             mat.uniforms.uFeatherDeg.value = savedFeather;
+            mat.uniforms.uEdgeLift.value = savedEdgeLift;
             mat.uniforms.uMode.value = savedMode;
 
             // Left seam: left half = back lens, right half = front lens.
-            const leftBackMean = halfMeanLuma(leftCrop, 'left');
-            const leftFrontMean = halfMeanLuma(leftCrop, 'right');
+            const leftBack = halfBandStats(leftCrop, 'left');
+            const leftFront = halfBandStats(leftCrop, 'right');
             // Right seam: left half = front lens, right half = back lens.
-            const rightFrontMean = halfMeanLuma(rightCrop, 'left');
-            const rightBackMean = halfMeanLuma(rightCrop, 'right');
+            const rightFront = halfBandStats(rightCrop, 'left');
+            const rightBack = halfBandStats(rightCrop, 'right');
 
             const leftShift = bestVerticalShift(
                 halfRowProfiles(leftCrop, 'left'),
@@ -460,14 +525,38 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
                 halfRowProfiles(rightCrop, 'right'),
             );
 
-            // Physical corrections derived from the seam-band measurements: the
-            // back-lens gain that equalizes the measured front/back luma ratios,
-            // and the pitch offset (in degrees) that cancels the vertical
-            // misalignment between the two lens columns.
-            const recommendedBackGain = Number((
+            // Physical corrections derived from the well-exposed seam-band
+            // measurements: the back-lens exposure gain that equalizes the
+            // measured front/back luma, the per-channel red/blue gains that
+            // equalize color temperature, and the pitch offset (in degrees)
+            // that cancels the vertical misalignment between the lens columns.
+            const rawBackGain =
                 calibration.backGain
-                * ((leftFrontMean / Math.max(leftBackMean, 1)) + (rightFrontMean / Math.max(rightBackMean, 1)))
-                * 0.5
+                * ((leftFront.luma / Math.max(leftBack.luma, 1)) + (rightFront.luma / Math.max(rightBack.luma, 1)))
+                * 0.5;
+            // Clamp so auto-align can never over- or under-expose the back lens.
+            const recommendedBackGain = Number((
+                Math.min(1.25, Math.max(0.85, rawBackGain))
+            ).toFixed(2));
+            // White balance relative to green: only the red/green and blue/green
+            // channel ratios (color temperature) are compared front vs. back,
+            // never absolute channel levels, so a bright blue sky in one lens
+            // can never be "corrected" into a purple cast.
+            const greenRelTint = (front: BandStats, back: BandStats, channel: 'red' | 'blue'): number =>
+                (front[channel] / Math.max(front.green, 1)) /
+                Math.max(back[channel] / Math.max(back.green, 1), 0.1);
+            const rawBackRedGain =
+                (greenRelTint(leftFront, leftBack, 'red') + greenRelTint(rightFront, rightBack, 'red')) * 0.5;
+            const rawBackBlueGain =
+                (greenRelTint(leftFront, leftBack, 'blue') + greenRelTint(rightFront, rightBack, 'blue')) * 0.5;
+            // Damp the step toward the raw target by 0.4 and clamp to the tight
+            // neutral band, so repeated clicks converge smoothly without ever
+            // turning the sky purple or under-exposing the back lens.
+            const recommendedBackRedGain = Number((
+                clampAutoAlignChannelGain(1.0 + (rawBackRedGain - 1.0) * 0.4)
+            ).toFixed(2));
+            const recommendedBackBlueGain = Number((
+                clampAutoAlignChannelGain(1.0 + (rawBackBlueGain - 1.0) * 0.4)
             ).toFixed(2));
             const recommendedPitchDeltaDeg = Number((
                 ((leftShift - rightShift) * 0.5) * (180 / renderer.domElement.height)
@@ -475,11 +564,13 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
 
             return {
                 metrics: {
-                    leftLumaRatio: leftBackMean > 0 ? leftFrontMean / leftBackMean : 0,
-                    rightLumaRatio: rightBackMean > 0 ? rightFrontMean / rightBackMean : 0,
+                    leftLumaRatio: leftBack.luma > 0 ? leftFront.luma / leftBack.luma : 0,
+                    rightLumaRatio: rightBack.luma > 0 ? rightFront.luma / rightBack.luma : 0,
                     leftVerticalShiftPx: leftShift,
                     rightVerticalShiftPx: rightShift,
                     recommendedBackGain,
+                    recommendedBackRedGain,
+                    recommendedBackBlueGain,
                     recommendedPitchDeltaDeg,
                 },
                 images: [leftCrop.dataUrl, rightCrop.dataUrl],
@@ -589,6 +680,12 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
                 uBackRadius: { value: calibration.backRadius },
                 uTexAspect: { value: 2704.0 / 2624.0 },
                 uBackGain: { value: calibration.backGain },
+                uBackRgbGain: { value: new THREE.Vector3(calibration.backRedGain, calibration.backGreenGain, calibration.backBlueGain) },
+                uEdgeLift: { value: calibration.edgeLift },
+                uBackSat: { value: calibration.backSat },
+                uFrontGain: { value: calibration.frontGain },
+                uFrontRgbGain: { value: new THREE.Vector3(calibration.frontRedGain, calibration.frontGreenGain, calibration.frontBlueGain) },
+                uFrontSat: { value: calibration.frontSat },
             },
         });
         materialRef.current = material;
@@ -733,6 +830,12 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
         mat.uniforms.uFrontRadius.value = calibration.frontRadius;
         mat.uniforms.uBackRadius.value = calibration.backRadius;
         mat.uniforms.uBackGain.value = calibration.backGain;
+        mat.uniforms.uBackRgbGain.value.set(calibration.backRedGain, calibration.backGreenGain, calibration.backBlueGain);
+        mat.uniforms.uEdgeLift.value = calibration.edgeLift;
+        mat.uniforms.uBackSat.value = calibration.backSat;
+        mat.uniforms.uFrontGain.value = calibration.frontGain;
+        mat.uniforms.uFrontRgbGain.value.set(calibration.frontRedGain, calibration.frontGreenGain, calibration.frontBlueGain);
+        mat.uniforms.uFrontSat.value = calibration.frontSat;
     }, [mode, calibration]);
 
     const togglePlay = async () => {

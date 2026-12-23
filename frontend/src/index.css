@@ -17,3 +17,78 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
+
+/* Vertical range sliders for the Front/Back Color panels.
+   writing-mode: vertical-lr + direction: rtl orients the track vertically with
+   min at the bottom and max at the top; the -webkit- pseudo-elements carry the
+   per-channel colors (the app renders in WKWebView). */
+.v-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  writing-mode: vertical-lr;
+  direction: rtl;
+  width: 16px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.v-slider:focus {
+  outline: none;
+}
+
+.v-slider::-webkit-slider-runnable-track {
+  width: 6px;
+  border-radius: 9999px;
+  background: #3f3f46; /* zinc-700 */
+}
+
+.v-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-left: -4px; /* center the 14px thumb on the 6px track */
+  border-radius: 9999px;
+  border: 2px solid #09090b; /* zinc-950 ring */
+  background: #fafafa;
+}
+
+/* Exp — neutral white/zinc */
+.v-slider-neutral::-webkit-slider-runnable-track {
+  background: #71717a; /* zinc-500 */
+}
+.v-slider-neutral::-webkit-slider-thumb {
+  background: #fafafa;
+}
+
+/* R — red */
+.v-slider-red::-webkit-slider-runnable-track {
+  background: #ef4444;
+}
+.v-slider-red::-webkit-slider-thumb {
+  background: #ef4444;
+}
+
+/* G — green */
+.v-slider-green::-webkit-slider-runnable-track {
+  background: #22c55e;
+}
+.v-slider-green::-webkit-slider-thumb {
+  background: #22c55e;
+}
+
+/* B — blue */
+.v-slider-blue::-webkit-slider-runnable-track {
+  background: #3b82f6;
+}
+.v-slider-blue::-webkit-slider-thumb {
+  background: #3b82f6;
+}
+
+/* Sat — amber */
+.v-slider-amber::-webkit-slider-runnable-track {
+  background: #f59e0b;
+}
+.v-slider-amber::-webkit-slider-thumb {
+  background: #f59e0b;
+}

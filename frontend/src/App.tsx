@@ -41,6 +41,8 @@ const AUTO_ALIGN_KEYS = [
   'backPitchDeg',
   'backRollDeg',
   'backGain',
+  'backRedGain',
+  'backBlueGain',
 ] as const satisfies readonly (keyof CalibrationParams)[];
 
 /** Shape of the sidecar's /auto-align response: the AI-proposed calibration
@@ -169,7 +171,15 @@ export default function App() {
   const updateCalibration = (key: keyof CalibrationParams, value: number) =>
     setCalibration((prev) => ({ ...prev, [key]: value }));
 
-  const resetCalibration = () => setCalibration(DEFAULT_CALIBRATION);
+  // Resetting to factory defaults also clears the AI refinement conversation,
+  // since its proposals were derived from the params being discarded.
+  const resetCalibration = () => {
+    setCalibration(DEFAULT_CALIBRATION);
+    setAiChatHistory([]);
+    setAiPromptInput('');
+    // The before/after snapshot was derived from the params being discarded.
+    lastAiSnapshotRef.current = null;
+  };
 
   // Refresh the active AI model badge whenever the sidecar becomes reachable.
   useEffect(() => {
@@ -206,6 +216,16 @@ export default function App() {
   const viewportRef = useRef<FusionViewportHandle | null>(null);
   // Set by the batch pill's Cancel button; the loop checks it before starting each clip.
   const batchCancelRef = useRef(false);
+  // Snapshot of the previous successful auto-align run: the calibration that was
+  // active when the seam crops were captured, plus the crops themselves. Sent as
+  // previousCalibration/previousImages so a second click compares Before/After.
+  const lastAiSnapshotRef = useRef<{ calibration: CalibrationParams; images: [string, string] } | null>(null);
+
+  // The before/after snapshot belongs to the selected clip; drop it whenever the
+  // clip changes so a second auto-align never compares two different clips.
+  useEffect(() => {
+    lastAiSnapshotRef.current = null;
+  }, [selectedClip]);
 
   // Clip switching, single exports, and folder scanning are mutually exclusive
   // with the batch loop: lock every library control while a job is running.
@@ -268,6 +288,7 @@ export default function App() {
   useEffect(() => {
     if (!selectedClip || !apiBaseUrl) return;
     let cancelled = false;
+    setProxyPaths(null);
     setStatusMessage('Generating fast preview proxy…');
     (async () => {
       try {
@@ -361,6 +382,16 @@ export default function App() {
     backPitchDeg: String(calibration.backPitchDeg),
     backRollDeg: String(calibration.backRollDeg),
     backGain: String(calibration.backGain),
+    backRedGain: String(calibration.backRedGain),
+    backGreenGain: String(calibration.backGreenGain),
+    backBlueGain: String(calibration.backBlueGain),
+    edgeLift: String(calibration.edgeLift),
+    frontGain: String(calibration.frontGain),
+    frontRedGain: String(calibration.frontRedGain),
+    frontGreenGain: String(calibration.frontGreenGain),
+    frontBlueGain: String(calibration.frontBlueGain),
+    frontSat: String(calibration.frontSat),
+    backSat: String(calibration.backSat),
     frontCenterX: String(calibration.frontCenterX),
     frontCenterY: String(calibration.frontCenterY),
     backCenterX: String(calibration.backCenterX),
@@ -538,8 +569,11 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           calibration,
+          // Previous run's state, so a second click can compare Before vs. After.
+          previousCalibration: lastAiSnapshotRef.current?.calibration,
           metrics: analysis.metrics,
           images: analysis.images,
+          previousImages: lastAiSnapshotRef.current?.images,
           userFeedback: feedback,
           history: aiChatHistory.map(({ role, text }) => ({ role, content: text })),
         }),
@@ -548,6 +582,12 @@ export default function App() {
       if (!res.ok || data.error) {
         throw new Error(data.error ?? `HTTP ${res.status}`);
       }
+      // Remember this run's calibration + seam crops so the next auto-align
+      // click sends them back as the Before side of the comparison.
+      lastAiSnapshotRef.current = {
+        calibration: { ...calibration },
+        images: analysis.images,
+      };
       // Merge only the valid finite numeric proposals the sidecar returned.
       setCalibration((prev) => {
         const next = { ...prev };
@@ -889,7 +929,8 @@ function basename(path: string): string {
   return parts[parts.length - 1] || path;
 }
 
-/** A single labeled range slider for one calibration parameter. */
+/** A single labeled range slider for one calibration parameter. The optional
+ *  `accent` class color-codes the thumb (used by the color-group sliders). */
 function CalibrationSlider({
   label,
   value,
@@ -898,6 +939,7 @@ function CalibrationSlider({
   step,
   unit,
   decimals = 2,
+  accent = 'accent-blue-500',
   onChange,
 }: {
   label: string;
@@ -907,6 +949,7 @@ function CalibrationSlider({
   step: number;
   unit?: string;
   decimals?: number;
+  accent?: string;
   onChange: (value: number) => void;
 }) {
   return (
@@ -925,9 +968,58 @@ function CalibrationSlider({
         step={step}
         value={value}
         onChange={(e) => onChange(parseFloat(e.target.value))}
-        className="h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-zinc-700 accent-blue-500"
+        className={`h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-zinc-700 ${accent}`}
       />
     </div>
+  );
+}
+
+/** A single vertical, color-coded range slider for one lens color channel.
+ *  Label on top, the colored track in the middle (bottom = min, top = max),
+ *  and the live value below. The `color` variant selects the track/thumb CSS
+ *  classes defined in index.css (.v-slider-*). */
+function VerticalColorSlider({
+  label,
+  value,
+  min,
+  max,
+  step,
+  color,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  color: 'neutral' | 'red' | 'green' | 'blue' | 'amber';
+  onChange: (value: number) => void;
+}) {
+  return (
+    <div className="flex flex-col items-center gap-1.5">
+      <span className="text-[10px] font-medium text-zinc-300">{label}</span>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(e) => onChange(parseFloat(e.target.value))}
+        className={`v-slider v-slider-${color} h-24`}
+      />
+      <span className="font-mono text-[10px] tabular-nums text-zinc-400">
+        {value.toFixed(2)}
+      </span>
+    </div>
+  );
+}
+
+/** Small uppercase heading that labels one calibration section. */
+function CalibrationSectionHeading({ label }: { label: string }) {
+  return (
+    <h3 className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+      {label}
+    </h3>
   );
 }
 
@@ -984,113 +1076,230 @@ function CalibrationPanel({
         </button>
       </div>
 
-      {/* Sliders */}
-      <div className="flex-1 space-y-4 overflow-y-auto p-4">
-        <CalibrationSlider
-          label="Lens FOV"
-          value={calibration.lensFovDeg}
-          min={150}
-          max={220}
-          step={0.1}
-          unit="°"
-          onChange={(v) => onChange('lensFovDeg', v)}
-        />
-        <CalibrationSlider
-          label="Feather"
-          value={calibration.featherDeg}
-          min={0}
-          max={30}
-          step={0.1}
-          unit="°"
-          onChange={(v) => onChange('featherDeg', v)}
-        />
-        <CalibrationSlider
-          label="Back Yaw"
-          value={calibration.backYawDeg}
-          min={-15}
-          max={15}
-          step={0.1}
-          unit="°"
-          onChange={(v) => onChange('backYawDeg', v)}
-        />
-        <CalibrationSlider
-          label="Back Pitch"
-          value={calibration.backPitchDeg}
-          min={-15}
-          max={15}
-          step={0.1}
-          unit="°"
-          onChange={(v) => onChange('backPitchDeg', v)}
-        />
-        <CalibrationSlider
-          label="Back Roll"
-          value={calibration.backRollDeg}
-          min={-15}
-          max={15}
-          step={0.1}
-          unit="°"
-          onChange={(v) => onChange('backRollDeg', v)}
-        />
-        <CalibrationSlider
-          label="Back Exposure"
-          value={calibration.backGain}
-          min={0.5}
-          max={1.5}
-          step={0.01}
-          onChange={(v) => onChange('backGain', v)}
-        />
-        <CalibrationSlider
-          label="Front Center X"
-          value={calibration.frontCenterX}
-          min={0.45}
-          max={0.55}
-          step={0.001}
-          decimals={3}
-          onChange={(v) => onChange('frontCenterX', v)}
-        />
-        <CalibrationSlider
-          label="Front Center Y"
-          value={calibration.frontCenterY}
-          min={0.45}
-          max={0.55}
-          step={0.001}
-          decimals={3}
-          onChange={(v) => onChange('frontCenterY', v)}
-        />
-        <CalibrationSlider
-          label="Front Radius"
-          value={calibration.frontRadius}
-          min={0.1}
-          max={0.6}
-          step={0.01}
-          onChange={(v) => onChange('frontRadius', v)}
-        />
-        <CalibrationSlider
-          label="Back Center X"
-          value={calibration.backCenterX}
-          min={0.45}
-          max={0.55}
-          step={0.001}
-          decimals={3}
-          onChange={(v) => onChange('backCenterX', v)}
-        />
-        <CalibrationSlider
-          label="Back Center Y"
-          value={calibration.backCenterY}
-          min={0.45}
-          max={0.55}
-          step={0.001}
-          decimals={3}
-          onChange={(v) => onChange('backCenterY', v)}
-        />
-        <CalibrationSlider
-          label="Back Radius"
-          value={calibration.backRadius}
-          min={0.1}
-          max={0.6}
-          step={0.01}
-          onChange={(v) => onChange('backRadius', v)}
-        />
+      {/* Sliders, grouped into compact visual sections */}
+      <div className="flex-1 space-y-5 overflow-y-auto p-4">
+        {/* Stitch Geometry */}
+        <section>
+          <CalibrationSectionHeading label="Stitch Geometry" />
+          <div className="grid grid-cols-2 gap-x-3 gap-y-3">
+            <CalibrationSlider
+              label="Lens FOV"
+              value={calibration.lensFovDeg}
+              min={150}
+              max={220}
+              step={0.1}
+              unit="°"
+              onChange={(v) => onChange('lensFovDeg', v)}
+            />
+            <CalibrationSlider
+              label="Feather"
+              value={calibration.featherDeg}
+              min={0}
+              max={30}
+              step={0.1}
+              unit="°"
+              onChange={(v) => onChange('featherDeg', v)}
+            />
+            <CalibrationSlider
+              label="Back Yaw"
+              value={calibration.backYawDeg}
+              min={-15}
+              max={15}
+              step={0.1}
+              unit="°"
+              onChange={(v) => onChange('backYawDeg', v)}
+            />
+            <CalibrationSlider
+              label="Back Pitch"
+              value={calibration.backPitchDeg}
+              min={-15}
+              max={15}
+              step={0.1}
+              unit="°"
+              onChange={(v) => onChange('backPitchDeg', v)}
+            />
+            <CalibrationSlider
+              label="Back Roll"
+              value={calibration.backRollDeg}
+              min={-15}
+              max={15}
+              step={0.1}
+              unit="°"
+              onChange={(v) => onChange('backRollDeg', v)}
+            />
+            <CalibrationSlider
+              label="Edge Lift"
+              value={calibration.edgeLift}
+              min={0.0}
+              max={0.5}
+              step={0.01}
+              onChange={(v) => onChange('edgeLift', v)}
+            />
+          </div>
+        </section>
+
+        {/* Front Color */}
+        <section>
+          <CalibrationSectionHeading label="Front Color" />
+          <div className="grid grid-cols-5 gap-1">
+            <VerticalColorSlider
+              label="Exp"
+              color="neutral"
+              value={calibration.frontGain}
+              min={0.5}
+              max={1.5}
+              step={0.01}
+              onChange={(v) => onChange('frontGain', v)}
+            />
+            <VerticalColorSlider
+              label="R"
+              color="red"
+              value={calibration.frontRedGain}
+              min={0.70}
+              max={1.30}
+              step={0.01}
+              onChange={(v) => onChange('frontRedGain', v)}
+            />
+            <VerticalColorSlider
+              label="G"
+              color="green"
+              value={calibration.frontGreenGain}
+              min={0.70}
+              max={1.30}
+              step={0.01}
+              onChange={(v) => onChange('frontGreenGain', v)}
+            />
+            <VerticalColorSlider
+              label="B"
+              color="blue"
+              value={calibration.frontBlueGain}
+              min={0.70}
+              max={1.30}
+              step={0.01}
+              onChange={(v) => onChange('frontBlueGain', v)}
+            />
+            <VerticalColorSlider
+              label="Sat"
+              color="amber"
+              value={calibration.frontSat}
+              min={0.70}
+              max={1.40}
+              step={0.01}
+              onChange={(v) => onChange('frontSat', v)}
+            />
+          </div>
+        </section>
+
+        {/* Back Color */}
+        <section>
+          <CalibrationSectionHeading label="Back Color" />
+          <div className="grid grid-cols-5 gap-1">
+            <VerticalColorSlider
+              label="Exp"
+              color="neutral"
+              value={calibration.backGain}
+              min={0.5}
+              max={1.5}
+              step={0.01}
+              onChange={(v) => onChange('backGain', v)}
+            />
+            <VerticalColorSlider
+              label="R"
+              color="red"
+              value={calibration.backRedGain}
+              min={0.70}
+              max={1.30}
+              step={0.01}
+              onChange={(v) => onChange('backRedGain', v)}
+            />
+            <VerticalColorSlider
+              label="G"
+              color="green"
+              value={calibration.backGreenGain}
+              min={0.70}
+              max={1.30}
+              step={0.01}
+              onChange={(v) => onChange('backGreenGain', v)}
+            />
+            <VerticalColorSlider
+              label="B"
+              color="blue"
+              value={calibration.backBlueGain}
+              min={0.70}
+              max={1.30}
+              step={0.01}
+              onChange={(v) => onChange('backBlueGain', v)}
+            />
+            <VerticalColorSlider
+              label="Sat"
+              color="amber"
+              value={calibration.backSat}
+              min={0.70}
+              max={1.40}
+              step={0.01}
+              onChange={(v) => onChange('backSat', v)}
+            />
+          </div>
+        </section>
+
+        {/* Sensor Circles */}
+        <section>
+          <CalibrationSectionHeading label="Sensor Circles" />
+          <div className="grid grid-cols-2 gap-x-3 gap-y-3">
+            <CalibrationSlider
+              label="Front X"
+              value={calibration.frontCenterX}
+              min={0.45}
+              max={0.55}
+              step={0.001}
+              decimals={3}
+              onChange={(v) => onChange('frontCenterX', v)}
+            />
+            <CalibrationSlider
+              label="Front Y"
+              value={calibration.frontCenterY}
+              min={0.45}
+              max={0.55}
+              step={0.001}
+              decimals={3}
+              onChange={(v) => onChange('frontCenterY', v)}
+            />
+            <CalibrationSlider
+              label="Front R"
+              value={calibration.frontRadius}
+              min={0.1}
+              max={0.6}
+              step={0.01}
+              onChange={(v) => onChange('frontRadius', v)}
+            />
+            <CalibrationSlider
+              label="Back X"
+              value={calibration.backCenterX}
+              min={0.45}
+              max={0.55}
+              step={0.001}
+              decimals={3}
+              onChange={(v) => onChange('backCenterX', v)}
+            />
+            <CalibrationSlider
+              label="Back Y"
+              value={calibration.backCenterY}
+              min={0.45}
+              max={0.55}
+              step={0.001}
+              decimals={3}
+              onChange={(v) => onChange('backCenterY', v)}
+            />
+            <CalibrationSlider
+              label="Back R"
+              value={calibration.backRadius}
+              min={0.1}
+              max={0.6}
+              step={0.01}
+              onChange={(v) => onChange('backRadius', v)}
+            />
+          </div>
+        </section>
       </div>
 
       {/* AI seam auto-alignment + reset */}

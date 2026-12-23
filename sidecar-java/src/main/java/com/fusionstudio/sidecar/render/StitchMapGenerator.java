@@ -25,6 +25,16 @@ public final class StitchMapGenerator {
             double backPitchDeg,
             double backRollDeg,
             double backGain,
+            double backRedGain,
+            double backGreenGain,
+            double backBlueGain,
+            double edgeLift,
+            double frontGain,
+            double frontRedGain,
+            double frontGreenGain,
+            double frontBlueGain,
+            double frontSat,
+            double backSat,
             double frontCenterX,
             double frontCenterY,
             double backCenterX,
@@ -37,19 +47,29 @@ public final class StitchMapGenerator {
                     195.0, 12.0,
                     0.0, 0.0, 0.0,
                     1.0,
+                    1.0, 1.0, 1.0,
+                    0.20,
+                    1.0,
+                    1.0, 1.0, 1.0,
+                    1.0, 1.0,
                     0.5, 0.5,
                     0.5, 0.5,
                     0.5, 0.5);
         }
     }
 
-    public record MapFiles(Path frontX, Path frontY, Path backX, Path backY, Path alpha) {}
+    // frontLift/backLift carry the radial fisheye edge-lift gain (128 = 1.0x)
+    // and are null when edgeLift is 0, in which case exports skip the lift.
+    public record MapFiles(Path frontX, Path frontY, Path backX, Path backY, Path alpha, Path frontLift, Path backLift) {}
 
     private StitchMapGenerator() {}
 
     public static MapFiles generateOrGetCached(int outW, int outH, Calibration cal) throws IOException {
         Path dir = cacheDir(outW, outH, cal);
-        String[] names = {"frontX.pgm", "frontY.pgm", "backX.pgm", "backY.pgm", "alpha.pgm"};
+        boolean edgeLift = cal.edgeLift() > 0.0;
+        String[] names = edgeLift
+                ? new String[] {"frontX.pgm", "frontY.pgm", "backX.pgm", "backY.pgm", "alpha.pgm", "frontLift.pgm", "backLift.pgm"}
+                : new String[] {"frontX.pgm", "frontY.pgm", "backX.pgm", "backY.pgm", "alpha.pgm"};
         boolean complete = true;
         for (String name : names) {
             Path p = dir.resolve(name);
@@ -83,13 +103,19 @@ public final class StitchMapGenerator {
                  OutputStream fy = openPgm(dir.resolve("frontY.pgm"), outW, outH, COORD_MAX);
                  OutputStream bx = openPgm(dir.resolve("backX.pgm"), outW, outH, COORD_MAX);
                  OutputStream by = openPgm(dir.resolve("backY.pgm"), outW, outH, COORD_MAX);
-                 OutputStream al = openPgm(dir.resolve("alpha.pgm"), outW, outH, ALPHA_MAX)) {
+                 OutputStream al = openPgm(dir.resolve("alpha.pgm"), outW, outH, ALPHA_MAX);
+                 // 8-bit radial gain maps in the equirect output space, written
+                 // only when the lift is active (null resources are a no-op).
+                 OutputStream fl = edgeLift ? openPgm(dir.resolve("frontLift.pgm"), outW, outH, ALPHA_MAX) : null;
+                 OutputStream bl = edgeLift ? openPgm(dir.resolve("backLift.pgm"), outW, outH, ALPHA_MAX) : null) {
 
                 byte[] fxRow = new byte[outW * 2];
                 byte[] fyRow = new byte[outW * 2];
                 byte[] bxRow = new byte[outW * 2];
                 byte[] byRow = new byte[outW * 2];
                 byte[] alRow = new byte[outW];
+                byte[] flRow = edgeLift ? new byte[outW] : null;
+                byte[] blRow = edgeLift ? new byte[outW] : null;
 
                 for (int y = 0; y < outH; y++) {
                     // Flip V so row 0 is top of image (+phi) matching FFmpeg top-down coordinates
@@ -120,6 +146,14 @@ public final class StitchMapGenerator {
                         double alphaFront = Math.acos(clamp(rayWorld[2], -1.0, 1.0));
                         double wBack = smoothstep(blendStart, blendEnd, alphaFront);
                         alRow[x] = (byte) Math.round(wBack * ALPHA_MAX);
+
+                        if (edgeLift) {
+                            // Same angle the GLSL shader lifts by: each lens's ray
+                            // measured against its own optical axis (+Z front,
+                            // rotated ray in the back lens frame).
+                            flRow[x] = (byte) gainToByte(alphaFront, cal.edgeLift());
+                            blRow[x] = (byte) gainToByte(Math.acos(clamp(rayBack[2], -1.0, 1.0)), cal.edgeLift());
+                        }
                     }
 
                     fx.write(fxRow);
@@ -127,6 +161,10 @@ public final class StitchMapGenerator {
                     bx.write(bxRow);
                     by.write(byRow);
                     al.write(alRow);
+                    if (edgeLift) {
+                        fl.write(flRow);
+                        bl.write(blRow);
+                    }
                 }
             }
         }
@@ -136,7 +174,9 @@ public final class StitchMapGenerator {
                 dir.resolve("frontY.pgm"),
                 dir.resolve("backX.pgm"),
                 dir.resolve("backY.pgm"),
-                dir.resolve("alpha.pgm"));
+                dir.resolve("alpha.pgm"),
+                edgeLift ? dir.resolve("frontLift.pgm") : null,
+                edgeLift ? dir.resolve("backLift.pgm") : null);
     }
 
     private static void projectFisheye(
@@ -194,6 +234,14 @@ public final class StitchMapGenerator {
         return (int) Math.round(clamp(uv, 0.0, 1.0) * (srcDim - 1));
     }
 
+    // 8-bit encoding of the shader's radial edge lift
+    // (1.0 + edgeLift * pow(alpha / (PI/2), 2)) on a 0..2.0 scale, so 128 = 1.0x
+    // and 255 = 2.0x (edgeLift 0.5 -> 1.5x -> 191).
+    private static int gainToByte(double alpha, double edgeLift) {
+        double gain = 1.0 + edgeLift * Math.pow(clamp(alpha / (Math.PI * 0.5), 0.0, 1.0), 2.0);
+        return (int) Math.round(clamp(gain / 2.0, 0.0, 1.0) * 255);
+    }
+
 
     private static void writeU16(byte[] buf, int idx, int val) {
         buf[idx * 2] = (byte) ((val >> 8) & 0xFF);
@@ -222,7 +270,8 @@ public final class StitchMapGenerator {
                     String.valueOf(outW), String.valueOf(outH),
                     String.valueOf(cal.lensFovDeg()), String.valueOf(cal.featherDeg()),
                     String.valueOf(cal.backYawDeg()), String.valueOf(cal.backPitchDeg()),
-                    String.valueOf(cal.backRollDeg()), String.valueOf(cal.frontCenterX()),
+                    String.valueOf(cal.backRollDeg()), String.valueOf(cal.edgeLift()),
+                    String.valueOf(cal.frontCenterX()),
                     String.valueOf(cal.frontCenterY()), String.valueOf(cal.backCenterX()),
                     String.valueOf(cal.backCenterY()), String.valueOf(cal.frontRadius()),
                     String.valueOf(cal.backRadius()));

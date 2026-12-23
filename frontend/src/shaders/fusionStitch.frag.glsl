@@ -18,6 +18,12 @@ uniform float uFrontRadius;      // Normalized fisheye circle radius (default 0.
 uniform float uBackRadius;       // Normalized fisheye circle radius (default 0.5)
 uniform float uTexAspect;       // Sensor pixel aspect (2704/2624) so the fisheye circle stays true
 uniform float uBackGain;        // Back sensor exposure gain (default 1.0) to match front/back
+uniform vec3 uBackRgbGain;      // Per-channel back white-balance gain (default vec3(1.0))
+uniform float uEdgeLift;        // Radial fisheye vignette compensation (default 0.20)
+uniform float uBackSat;         // Back-lens saturation vs. luma (default 1.0)
+uniform float uFrontGain;       // Front sensor exposure gain (default 1.0) to match front/back
+uniform vec3 uFrontRgbGain;     // Per-channel front white-balance gain (default vec3(1.0))
+uniform float uFrontSat;        // Front-lens saturation vs. luma (default 1.0)
 
 varying vec2 vUv;
 
@@ -73,7 +79,12 @@ vec4 sampleFisheye(sampler2D tex, vec3 dir, vec2 center, float radius) {
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
         return vec4(0.0);
     }
-    return texture2D(tex, uv);
+    vec4 col = texture2D(tex, uv);
+    // Radial edge lift: brighten the outer rim of the fisheye (where sensor
+    // vignette is strongest) so the feather blend does not leave a washed-out
+    // band between the two lenses.
+    col.rgb *= 1.0 + uEdgeLift * pow(clamp(alpha / 1.5707963, 0.0, 1.0), 2.0);
+    return col;
 }
 
 void main() {
@@ -119,8 +130,16 @@ void main() {
     vec4 colFront = (wBack < 1.0) ? sampleFisheye(uFrontTex, rayFront, uFrontCenter, uFrontRadius) : vec4(0.0);
     vec4 colBack  = (wBack > 0.0) ? sampleFisheye(uBackTex, rayBack, uBackCenter, uBackRadius) : vec4(0.0);
 
-    // Match the back sensor's exposure to the front before blending the seam.
-    colBack.rgb *= uBackGain;
+    // Front lens exposure, per-channel white balance and saturation.
+    colFront.rgb *= uFrontGain * uFrontRgbGain;
+    float fLuma = dot(colFront.rgb, vec3(0.299, 0.587, 0.114));
+    colFront.rgb = mix(vec3(fLuma), colFront.rgb, uFrontSat);
+
+    // Match the back sensor's exposure, color temperature and saturation to the
+    // front before blending the seam.
+    colBack.rgb *= uBackGain * uBackRgbGain;
+    float luma = dot(colBack.rgb, vec3(0.299, 0.587, 0.114));
+    colBack.rgb = mix(vec3(luma), colBack.rgb, uBackSat);
 
     gl_FragColor = mix(colFront, colBack, wBack);
 }
