@@ -704,7 +704,9 @@ public final class Main {
         putClamped(cal, proposal, "backRollDeg", -10, 10);
         putClamped(cal, proposal, "backGain", 0.6, 1.4);
         putClamped(cal, proposal, "backRedGain", 0.88, 1.12);
+        putClamped(cal, proposal, "backGreenGain", 0.85, 1.15);
         putClamped(cal, proposal, "backBlueGain", 0.88, 1.12);
+        putClamped(cal, proposal, "backSat", 0.80, 1.35);
 
         Object notes = proposal.get("notes");
         cal.put("notes", notes instanceof String s ? s : "");

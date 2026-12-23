@@ -42,7 +42,9 @@ const AUTO_ALIGN_KEYS = [
   'backRollDeg',
   'backGain',
   'backRedGain',
+  'backGreenGain',
   'backBlueGain',
+  'backSat',
 ] as const satisfies readonly (keyof CalibrationParams)[];
 
 /** Shape of the sidecar's /auto-align response: the AI-proposed calibration
@@ -569,11 +571,18 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           calibration,
-          // Previous run's state, so a second click can compare Before vs. After.
-          previousCalibration: lastAiSnapshotRef.current?.calibration,
+          // Previous run's state is sent only for button-click auto-align (no
+          // explicit feedback) so the regression check can compare Before vs.
+          // After; explicit user chat instructions apply directly without a
+          // rollback being able to veto them.
+          ...(feedback
+            ? {}
+            : {
+                previousCalibration: lastAiSnapshotRef.current?.calibration,
+                previousImages: lastAiSnapshotRef.current?.images,
+              }),
           metrics: analysis.metrics,
           images: analysis.images,
-          previousImages: lastAiSnapshotRef.current?.images,
           userFeedback: feedback,
           history: aiChatHistory.map(({ role, text }) => ({ role, content: text })),
         }),

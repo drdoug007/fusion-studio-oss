@@ -39,7 +39,7 @@ public final class VisionAlignmentClient {
             Step 1 - Scene lighting: From the seam images, first identify the lighting as one of "outdoor bright sun", "outdoor overcast/soft", "indoor lighting", or "night/low-light", and adapt exposure and color balance to it. In bright outdoor sun (where lens flare occurs) avoid aggressive backRedGain/backBlueGain tint shifts; in high-contrast sun/shade or indoor scenes a higher backGain lift is acceptable to open up shadows.
             Step 2 - Regression check: When the payload provides "previousCalibration" and "previousImages", compare the Before seam images (the first two images) against the Current seam images (the last two images) to detect improvement or color-cast regression, and roll back any slider value that worsened the seam.
             Return ONLY a valid JSON object with adjusted values inside safe bounds:
-            {"lensFovDeg": number (185..205), "featherDeg": number (4..25), "backYawDeg": number (-10..10), "backPitchDeg": number (-10..10), "backRollDeg": number (-10..10), "backGain": number (0.6..1.4), "backRedGain": number (0.7..1.3), "backBlueGain": number (0.7..1.3), "notes": "short explanation"}
+            {"lensFovDeg": number (185..205), "featherDeg": number (4..25), "backYawDeg": number (-10..10), "backPitchDeg": number (-10..10), "backRollDeg": number (-10..10), "backGain": number (0.6..1.4), "backRedGain": number (0.7..1.3), "backGreenGain": number (0.85..1.15), "backBlueGain": number (0.7..1.3), "backSat": number (0.80..1.35), "notes": "short explanation"}
             Keep "notes" under 15 words and prefix it with the detected lighting tag, e.g. "[Outdoor Sun] Balanced shadow exposure & neutral sky". Do not wrap the JSON in markdown fences or extra prose.
             """;
 
@@ -171,7 +171,8 @@ public final class VisionAlignmentClient {
         StringBuilder text = new StringBuilder();
         Object feedback = payload.get("userFeedback");
         if (feedback instanceof String s && !s.isBlank()) {
-            text.append("User visual feedback: ").append(s.strip()).append("\n\n");
+            text.append("User visual feedback: ").append(s.strip()).append("\n")
+                    .append("The user explicitly asked for this adjustment—apply it directly instead of keeping current values.\n\n");
         }
         List<Object> previousImages = asList(payload.get("previousImages"));
         boolean hasBefore = !previousImages.isEmpty();
