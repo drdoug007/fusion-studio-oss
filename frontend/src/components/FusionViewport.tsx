@@ -37,6 +37,10 @@ export interface CameraKeyframe {
     fovDeg: number;
     /** Transition curve into the next keyframe; defaults to 'smoothstep'. */
     easing?: KeyframeEasing;
+    /** When true (the default) the horizon stays level at this key: roll is
+     *  pinned to 0° while capturing/updating it. Set false to allow a
+     *  deliberately rolled (Dutch-angle) framing. */
+    horizonLock?: boolean;
 }
 
 /** Virtual-camera orientation without a timestamp — the shape returned by the
@@ -1058,20 +1062,100 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
 
     // Capture the current camera into a keyframe at the playhead, overwriting any
     // existing key within KEYFRAME_MERGE_TOL_SEC so keys never stack on top of each other.
+    // While the key being (re)placed has the horizon lock engaged (the default),
+    // its roll is pinned to 0° so the horizon stays level at that key.
     const addKeyframe = () => {
         const cam = camStateRef.current;
         const time = frontVideoRef.current?.currentTime ?? currentTime;
+        const existing = keyframes.find((k) => Math.abs(k.time - time) < KEYFRAME_MERGE_TOL_SEC);
+        const horizonLocked = (existing?.horizonLock ?? true) === true;
         const next: CameraKeyframe = {
             time,
             yaw: THREE.MathUtils.radToDeg(cam.yaw),
             pitch: THREE.MathUtils.radToDeg(cam.pitch),
-            roll: THREE.MathUtils.radToDeg(cam.roll),
+            roll: horizonLocked ? 0 : THREE.MathUtils.radToDeg(cam.roll),
             fovDeg: THREE.MathUtils.radToDeg(cam.fovRad),
+            ...(existing?.easing !== undefined ? { easing: existing.easing } : {}),
+            ...(existing?.horizonLock !== undefined ? { horizonLock: existing.horizonLock } : {}),
         };
         const merged = keyframes.filter((k) => Math.abs(k.time - time) >= KEYFRAME_MERGE_TOL_SEC);
         merged.push(next);
         merged.sort((a, b) => a.time - b.time);
         onKeyframesChange?.(merged);
+    };
+
+    /** Drag a keyframe's marker: re-time the key (clamped to the clip) and
+     *  re-sort the lane so keys stay in chronological order. */
+    const moveKeyframe = (index: number, time: number) => {
+        const clamped = THREE.MathUtils.clamp(time, 0, duration || 0);
+        onKeyframesChange?.(
+            keyframes
+                .map((k, i) => (i === index ? { ...k, time: clamped } : k))
+                .sort((a, b) => a.time - b.time),
+        );
+    };
+
+    /** Toggle the per-key horizon (roll) lock. */
+    const setKeyframeHorizonLock = (index: number, locked: boolean) => {
+        onKeyframesChange?.(
+            keyframes.map((k, i) => (i === index ? { ...k, horizonLock: locked } : k)),
+        );
+    };
+
+    // ---- Draggable keyframe markers -------------------------------------------------
+    // The lane's DOM node gives us the pixel<->seconds mapping; the drag ref
+    // tracks which marker is being moved and whether the gesture turned into a
+    // drag (>= 4px) or stays a plain click (jump straight to the key).
+    const keyframeLaneRef = useRef<HTMLDivElement>(null);
+    // The dragged key is tracked by a camera-signature (yaw/pitch/fov/easing/
+    // horizonLock never change while dragging, only `time` does), so the drag
+    // keeps following the right key even after the lane re-sorts mid-gesture.
+    const keyDragRef = useRef<{ sig: string; startX: number; moved: boolean } | null>(null);
+
+    const keyframeSig = (kf: CameraKeyframe): string =>
+        `${kf.yaw}|${kf.pitch}|${kf.fovDeg}|${kf.easing ?? ''}|${kf.horizonLock ?? true}`;
+
+    const keyframeTimeFromClientX = (clientX: number): number | null => {
+        const lane = keyframeLaneRef.current;
+        if (!lane || !duration) return null;
+        const rect = lane.getBoundingClientRect();
+        if (rect.width <= 0) return null;
+        return ((clientX - rect.left) / rect.width) * duration;
+    };
+
+    const handleKeyframePointerDown = (e: React.PointerEvent<HTMLButtonElement>, index: number) => {
+        e.preventDefault();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        const kf = keyframes[index];
+        if (!kf) return;
+        keyDragRef.current = { sig: keyframeSig(kf), startX: e.clientX, moved: false };
+    };
+
+    const handleKeyframePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+        const drag = keyDragRef.current;
+        if (!drag) return;
+        if (!drag.moved && Math.abs(e.clientX - drag.startX) < 4) return;
+        drag.moved = true;
+        const time = keyframeTimeFromClientX(e.clientX);
+        if (time === null) return;
+        const clamped = THREE.MathUtils.clamp(time, 0, duration || 0);
+        const index = keyframes.findIndex((k) => keyframeSig(k) === drag.sig);
+        if (index >= 0) moveKeyframe(index, clamped);
+        // Live-scrub while dragging so the user sees the exact frame at the
+        // marker's new position.
+        seekToKeyframe(clamped);
+    };
+
+    const handleKeyframePointerUp = () => {
+        const drag = keyDragRef.current;
+        keyDragRef.current = null;
+        if (!drag) return;
+        // Pointer never moved past the 4px threshold: treat it as a click and
+        // jump straight to that keyframe.
+        if (!drag.moved) {
+            const index = keyframes.findIndex((k) => keyframeSig(k) === drag.sig);
+            if (index >= 0) seekToKeyframe(keyframes[index].time);
+        }
     };
 
     /** Switch the transition curve (into the following key) of one keyframe. */
@@ -1205,6 +1289,7 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
                         playhead (within 0.15s) lights up amber. */}
                     {mode === 'overcapture' && duration > 0 && (
                         <div
+                            ref={keyframeLaneRef}
                             className="absolute -top-4 left-0 right-0 h-4"
                             role="group"
                             aria-label="Keyframe lane"
@@ -1215,16 +1300,19 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
                                 const active = i === activeKeyframeIndex;
                                 return (
                                     <button
-                                        key={`${kf.time}-${i}`}
-                                        onClick={() => seekToKeyframe(kf.time)}
-                                        className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 px-0.5 text-sm leading-none transition-colors ${
+                                        key={i}
+                                        onPointerDown={(e) => handleKeyframePointerDown(e, i)}
+                                        onPointerMove={handleKeyframePointerMove}
+                                        onPointerUp={handleKeyframePointerUp}
+                                        onPointerCancel={handleKeyframePointerUp}
+                                        className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 px-0.5 text-sm leading-none transition-colors touch-none cursor-grab active:cursor-grabbing ${
                                             active
                                                 ? 'text-amber-400'
                                                 : 'text-zinc-500 hover:text-amber-300'
                                         }`}
                                         style={{ left: `${pct}%` }}
-                                        title={`Keyframe @ ${formatTime(kf.time)} (${kf.easing ?? 'smoothstep'})`}
-                                        aria-label={`Jump to keyframe at ${formatTime(kf.time)}`}
+                                        title={`Keyframe @ ${formatTime(kf.time)} (${kf.easing ?? 'smoothstep'}, horizon ${kf.horizonLock ?? true ? 'locked' : 'free'}) — drag to re-time`}
+                                        aria-label={`Keyframe at ${formatTime(kf.time)}; drag to move, click to jump`}
                                     >
                                         ◆
                                     </button>
@@ -1328,6 +1416,32 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
                                         {label}
                                     </button>
                                 ))}
+                                {/* Per-key horizon (roll) lock: while locked the
+                                    key's roll stays pinned to 0° so the horizon
+                                    is level at this key; Free Roll allows a
+                                    deliberately rolled framing. */}
+                                <button
+                                    onClick={() =>
+                                        setKeyframeHorizonLock(
+                                            activeKeyframeIndex,
+                                            !(keyframes[activeKeyframeIndex].horizonLock ?? true),
+                                        )
+                                    }
+                                    title={
+                                        (keyframes[activeKeyframeIndex].horizonLock ?? true)
+                                            ? 'Horizon locked — roll pinned to 0° at this key; click to allow free roll'
+                                            : 'Free roll — click to lock the horizon level at this key'
+                                    }
+                                    className={`rounded px-1.5 py-0.5 text-xs font-medium transition-colors ${
+                                        (keyframes[activeKeyframeIndex].horizonLock ?? true)
+                                            ? 'bg-sky-500 text-zinc-950'
+                                            : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
+                                    }`}
+                                >
+                                    {(keyframes[activeKeyframeIndex].horizonLock ?? true)
+                                        ? 'Horizon: Locked'
+                                        : 'Horizon: Free Roll'}
+                                </button>
                                 <button
                                     onClick={() => deleteKeyframe(activeKeyframeIndex)}
                                     title="Delete this keyframe"

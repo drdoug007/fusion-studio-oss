@@ -225,6 +225,8 @@ interface PresetKeyframe {
   rollDeg: number;
   fovDeg: number;
   easing: PresetKeyframeEasing;
+  /** Optional per-key horizon (roll) lock; defaults to true in the viewport. */
+  horizonLock?: boolean;
 }
 
 /** Full per-clip preset: the stitch calibration plus the OverCapture keyframe
@@ -281,6 +283,7 @@ function parsePresetKeyframes(raw: unknown): CameraKeyframe[] {
       roll: rollDeg,
       fovDeg,
       easing: k.easing as PresetKeyframeEasing,
+      ...(typeof k.horizonLock === 'boolean' ? { horizonLock: k.horizonLock } : {}),
     });
   }
   kfs.sort((a, b) => a.time - b.time);
@@ -301,6 +304,7 @@ function toPresetKeyframes(kfs: CameraKeyframe[]): PresetKeyframe[] {
       rollDeg: k.roll,
       fovDeg: k.fovDeg,
       easing: k.easing ?? 'smoothstep',
+      ...(k.horizonLock !== undefined ? { horizonLock: k.horizonLock } : {}),
     }));
 }
 
@@ -378,6 +382,7 @@ export default function App() {
 
   // --- Library state ---
   const [folderPath, setFolderPath] = useState<string | null>(null);
+  const [loadingTestPattern, setLoadingTestPattern] = useState(false);
   const [clips, setClips] = useState<Clip[]>([]);
   const [selectedClip, setSelectedClip] = useState<Clip | null>(null);
   const [telemetry, setTelemetry] = useState<TelemetryData | null>(null);
@@ -977,6 +982,11 @@ export default function App() {
     }
     const dir = await open({ directory: true, multiple: false });
     if (!dir) return; // user cancelled
+    await loadFolder(dir);
+  };
+
+  const loadFolder = async (dir: string) => {
+    if (!apiBaseUrl) return;
     setFolderPath(dir);
     setScanning(true);
     try {
@@ -1012,6 +1022,23 @@ export default function App() {
       setStatusMessage(`Scan failed: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setScanning(false);
+    }
+  };
+
+  const loadTestPattern = async () => {
+    if (!apiBaseUrl || loadingTestPattern) return;
+    setLoadingTestPattern(true);
+    setStatusMessage('Generating test pattern…');
+    try {
+      const res = await fetch(`${apiBaseUrl}/test-pattern`);
+      const data: { dir?: unknown; error?: string } = await res.json();
+      if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+      if (typeof data.dir !== 'string' || !data.dir) throw new Error('Missing test pattern directory');
+      await loadFolder(data.dir);
+    } catch (e) {
+      setStatusMessage(`Test pattern failed: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setLoadingTestPattern(false);
     }
   };
 
@@ -1603,10 +1630,11 @@ export default function App() {
 
         {/* Folder picker */}
         <div className="border-b border-zinc-800 p-4">
+          <div className="flex items-stretch gap-2">
           <button
             onClick={selectFolder}
-            disabled={scanning || busy || !apiBaseUrl}
-            className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-zinc-800 disabled:text-zinc-500"
+            disabled={scanning || loadingTestPattern || busy || !apiBaseUrl}
+            className="flex min-w-0 flex-1 items-center justify-center gap-2 rounded-lg bg-blue-600 px-2 py-2.5 text-xs font-medium text-white transition-colors hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-zinc-800 disabled:text-zinc-500"
           >
             {scanning ? (
               <>
@@ -1618,6 +1646,14 @@ export default function App() {
               </>
             )}
           </button>
+          <button
+            onClick={loadTestPattern}
+            disabled={scanning || loadingTestPattern || busy || !apiBaseUrl}
+            className="shrink-0 rounded-lg bg-zinc-800 px-2 py-2 text-[11px] font-medium text-zinc-200 hover:bg-zinc-700 disabled:cursor-not-allowed disabled:text-zinc-500"
+          >
+            {loadingTestPattern ? 'Generating…' : 'Test Pattern'}
+          </button>
+          </div>
           {folderPath && (
             <p
               className="mt-2 truncate text-[11px] text-zinc-500"
@@ -2238,6 +2274,34 @@ function CalibrationPanel({
         {/* Stitch Geometry */}
         <section>
           <CalibrationSectionHeading label="Stitch Geometry" />
+          <div className="mb-3">
+            <p className="mb-1.5 text-[11px] text-zinc-400">Subject Distance (Parallax)</p>
+            <div className="flex gap-1">
+              {[
+                { label: 'Distant (∞)', lensFovDeg: 195, backYawDeg: 0, featherDeg: 12 },
+                { label: 'Medium (~5–10 m)', lensFovDeg: 191.5, backYawDeg: -0.8, featherDeg: 8 },
+                { label: 'Close (~2 m)', lensFovDeg: 188.5, backYawDeg: -1.8, featherDeg: 6 },
+              ].map((preset) => {
+                const active = calibration.lensFovDeg === preset.lensFovDeg
+                  && calibration.backYawDeg === preset.backYawDeg
+                  && calibration.featherDeg === preset.featherDeg;
+                return (
+                  <button
+                    key={preset.label}
+                    aria-pressed={active}
+                    className={`flex-1 rounded px-1 py-1.5 text-[10px] ${active ? 'bg-blue-600 text-white' : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'}`}
+                    onClick={() => {
+                      onChange('lensFovDeg', preset.lensFovDeg);
+                      onChange('backYawDeg', preset.backYawDeg);
+                      onChange('featherDeg', preset.featherDeg);
+                    }}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
           <div className="grid grid-cols-2 gap-x-3 gap-y-3">
             <CalibrationSlider
               label="Lens FOV"

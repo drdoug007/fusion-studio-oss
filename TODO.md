@@ -2,6 +2,8 @@
 
 ## Completed Milestones
 
+- [X] **Synthetic Calibration Test Pattern & Subject-Distance Parallax Presets**
+
 ### 1. Backend Per-Clip Calibration Persistence (Java Sidecar)
 - [X] **Preset Storage Location:** Store per-clip calibration JSON files alongside the source folder (`<footage_dir>/.fusionstudio/<hash>.json`) or in `~/.config/fusionstudio/clips/<hash>.json` so settings travel with the SD card / project folder.
 - [X] **Sidecar Endpoints (`Main.java`):** `GET`, `POST`, and `DELETE /clip-config` endpoints for saving, loading, and resetting per-clip presets.
@@ -27,6 +29,8 @@
 
 ## In Progress / Next Up
 
+- [ ] **Direct GoPro Fusion USB / SD Card Device Detection & Import:** Auto-detect connected GoPro Fusion camera volumes/cards under /Volumes (and ImageCaptureCore / MTP) to scan and import dual-card clips directly into a local workspace.
+
 - [X] **Preprocess & Topaz-Style Video Enhancement Pipeline:** Preprocess / Enhance Footage screen with `hqdn3d` temporal denoise, CAS detail sharpening, auto lens exposure/color match, 2704×2704 master / 2048×2048 fast targets, a sequential per-clip queue (live progress + cancel), and automatic use of the prepared pair for preview proxies and exports with **Prepared** badges in the sidebar.
 - [X] **Auto Exposure/Color Equalization in Preprocess (`autoBalance`):** Compute per-clip median front-vs-back luma and white-balance gains during `POST /preprocess` and bake `colorchannelmixer` equalization directly into the prepared intermediate files.
-- [ ] **Draggable Keyframe Markers & Roll/Horizon Lock Toggle:** Allow dragging `◆` markers along the OverCapture keyframe lane to retime camera moves and toggling horizon lock per keyframe.
+- [X] **Draggable Keyframe Markers & Roll/Horizon Lock Toggle:** Allow dragging `◆` markers along the OverCapture keyframe lane to retime camera moves and toggling horizon lock per keyframe.

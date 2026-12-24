@@ -10,6 +10,8 @@ import com.fusionstudio.sidecar.render.StitchMapGenerator;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
+import java.awt.image.BufferedImage;
+import javax.imageio.ImageIO;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
@@ -91,6 +93,7 @@ public final class Main {
         server.createContext("/preprocess", Main::handlePreprocess);
         server.createContext("/preprocess-cache", Main::handlePreprocessCache);
         server.createContext("/save-diagnostics", Main::handleSaveDiagnostics);
+        server.createContext("/test-pattern", Main::handleTestPattern);
 
         server.start();
         int port = server.getAddress().getPort();
@@ -102,6 +105,114 @@ public final class Main {
     private static void handleHealth(HttpExchange ex) throws IOException {
         if (handleCorsPreflight(ex)) return;
         sendJson(ex, 200, "{\"status\":\"ok\",\"java\":\"" + Runtime.version() + "\"}");
+    }
+
+    private static void handleTestPattern(HttpExchange ex) throws IOException {
+        if (handleCorsPreflight(ex)) return;
+        if (!"GET".equalsIgnoreCase(ex.getRequestMethod()) && !"POST".equalsIgnoreCase(ex.getRequestMethod())) {
+            sendJson(ex, 405, "{\"error\":\"Method not allowed\"}");
+            return;
+        }
+        try {
+            Path root = createTestPattern();
+            sendJson(ex, 200, "{\"dir\":\"" + escapeJson(root.toString()) + "\"}");
+        } catch (Exception e) {
+            sendJson(ex, 500, "{\"error\":\"" + escapeJson(e.getMessage()) + "\"}");
+        }
+    }
+
+    // Serialize cache creation; publish each MP4 only after a successful encode.
+    private static synchronized Path createTestPattern() throws IOException {
+        Path root = Path.of(System.getProperty("java.io.tmpdir"), "fusion_test_pattern");
+        Path front = root.resolve("100GFRNT/GPFR9999.MP4");
+        Path back = root.resolve("100GBACK/GPBK9999.MP4");
+        Files.createDirectories(front.getParent());
+        Files.createDirectories(back.getParent());
+        if (!Files.exists(front) || !Files.exists(back)) {
+            for (boolean isBack : new boolean[]{false, true}) {
+                Path output = isBack ? back : front;
+                Path png = output.resolveSibling(isBack ? "back.png" : "front.png");
+                Path pending = output.resolveSibling("rendering.mp4");
+                try {
+                    if (!ImageIO.write(renderTestPattern(isBack), "png", png.toFile())) {
+                        throw new IOException("PNG writer unavailable");
+                    }
+                    Process process = new ProcessBuilder("/opt/homebrew/bin/ffmpeg", "-y",
+                            "-loop", "1", "-framerate", "30000/1001", "-i", png.toString(),
+                            "-t", "5", "-vf", "scale=2704:2624:flags=lanczos,setsar=1",
+                            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18",
+                            "-pix_fmt", "yuvj420p", "-color_range", "pc", "-an",
+                            "-movflags", "+faststart", pending.toString())
+                            .redirectErrorStream(true).start();
+                    FfmpegResult result = drainAndWait(process);
+                    if (result.exitCode() != 0) {
+                        throw new IOException("Test pattern encode failed: " + result.log());
+                    }
+                    Files.move(pending, output, StandardCopyOption.REPLACE_EXISTING);
+                } finally {
+                    Files.deleteIfExists(pending);
+                    Files.deleteIfExists(png);
+                }
+            }
+        }
+        return root;
+    }
+
+    // Invert the viewport's equidistant lens mapping to sample one shared world
+    // pattern. PNG rows run downward; the back lens rotates 180 degrees about Y.
+    private static BufferedImage renderTestPattern(boolean back) {
+        int width = 676;
+        int height = 656;
+        double aspect = 2704.0 / 2624.0;
+        double halfFov = Math.toRadians(195.0) * 0.5;
+        BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                double dx = (x + 0.5) / width - 0.5;
+                double dy = (0.5 - (y + 0.5) / height) / aspect;
+                double radius = Math.hypot(dx, dy);
+                if (radius > 0.453) continue;
+                double alpha = radius / 0.453 * halfFov;
+                double scale = radius == 0.0 ? 0.0 : Math.sin(alpha) / radius;
+                double worldX = dx * scale * (back ? -1.0 : 1.0);
+                double worldY = dy * scale;
+                double worldZ = Math.cos(alpha) * (back ? -1.0 : 1.0);
+                double longitude = Math.toDegrees(Math.atan2(worldX, worldZ));
+                double latitude = Math.toDegrees(Math.asin(Math.max(-1.0, Math.min(1.0, worldY))));
+                int rgb = testPatternColor(longitude, latitude);
+                if (back) {
+                    // Deliberate exposure loss plus a cool channel bias.
+                    int r = (int) Math.round(((rgb >> 16) & 255) * 0.82 * 0.80);
+                    int g = (int) Math.round(((rgb >> 8) & 255) * 0.82 * 0.83);
+                    int b = (int) Math.round((rgb & 255) * 0.82 * 0.90);
+                    rgb = (r << 16) | (g << 8) | b;
+                }
+                image.setRGB(x, y, rgb);
+            }
+        }
+        return image;
+    }
+
+    private static int testPatternColor(double longitude, double latitude) {
+        int rgb = latitude >= 0.0 ? 0x709CC4 : 0x786447;
+        if (Math.abs(latitude) < 7.0) {
+            int[] swatches = {0xC85050, 0xC8B450, 0x50B464, 0x50B4B4, 0x5064C8, 0xB450B4};
+            int sector = Math.min(5, (int) Math.floor((longitude + 180.0) / 60.0));
+            rgb = swatches[sector];
+        }
+        if (Math.abs(latitude - 15.0 * Math.rint(latitude / 15.0)) < 0.35
+                || Math.abs(longitude - 15.0 * Math.rint(longitude / 15.0)) < 0.35) {
+            rgb = 0xFFFFFF;
+        }
+        // X-shaped seam markers centered on the horizon at +/-90 degrees.
+        for (int seam : new int[]{-90, 90}) {
+            double offset = longitude - seam;
+            if (Math.abs(offset) < 10.0 && Math.abs(latitude) < 10.0
+                    && Math.abs(Math.abs(offset) - Math.abs(latitude)) < 0.7) {
+                rgb = seam < 0 ? 0x00FFFF : 0xFFFF00;
+            }
+        }
+        return rgb;
     }
 
     // GET /proxy?front=/path/to/GPFR0001.MP4&back=/path/to/GPBK0001.MP4
@@ -436,20 +547,6 @@ public final class Main {
     private record BalanceGains(String frontFilter, String backFilter) {
     }
 
-    // autoBalance gains are clamped to [0.78, 1.28]: enough to correct a visibly
-    // mismatched lens pair, small enough to never crush or wash out a healthy one.
-    private static double clampBalanceGain(double gain) {
-        return Math.max(0.78, Math.min(1.28, gain));
-    }
-
-    // Meet-in-the-middle split of a front/back median ratio: {frontGain,
-    // backGain} = {1/sqrt(ratio), sqrt(ratio)}, each clamped, so both lenses are
-    // pulled equally toward the shared midpoint.
-    private static double[] meetInTheMiddleGains(double frontMedian, double backMedian) {
-        double ratio = frontMedian / Math.max(backMedian, 1.0);
-        return new double[]{clampBalanceGain(1.0 / Math.sqrt(ratio)), clampBalanceGain(Math.sqrt(ratio))};
-    }
-
     // Pulls one 256x256 rgb24 frame at t=2s out of the clip as raw bytes on
     // stdout — the same mid-clip frame the autoBalance medians are measured from.
     private static byte[] extractBalanceFrame(String ffmpegBin, String input) throws IOException {
@@ -475,7 +572,7 @@ public final class Main {
     // Median R, G, B, and Rec. 601 luma over the non-glare pixels (18 < luma <
     // 185, the same mask the viewport's seam metrics use) inside the fisheye
     // circle (normalized radius < 0.44), so the vignette ring and blown-out
-    // glare never skew the balance measurement.
+    // glare never skew the balance measurement. Sample ground/horizon rows only.
     private static LensStats lensStatsFromFrame(byte[] rgb) {
         int n = BALANCE_FRAME_PX;
         int half = n / 2;
@@ -483,11 +580,11 @@ public final class Main {
         List<Double> g = new ArrayList<>();
         List<Double> b = new ArrayList<>();
         List<Double> l = new ArrayList<>();
-        for (int y = 0; y < n; y++) {
+        for (int y = 90; y < 235; y++) {
             for (int x = 0; x < n; x++) {
                 double dx = x - (half - 0.5);
                 double dy = y - (half - 0.5);
-                if (Math.sqrt(dx * dx + dy * dy) >= 0.44 * half) continue; // outside the fisheye circle
+                if (Math.sqrt(dx * dx + dy * dy) >= 0.44 * n) continue; // outside the fisheye circle
                 int idx = (y * n + x) * 3;
                 int rv = rgb[idx] & 0xff;
                 int gv = rgb[idx + 1] & 0xff;
@@ -522,12 +619,15 @@ public final class Main {
         if (f.medLuma() <= 0.0 || b.medLuma() <= 0.0) {
             return null;
         }
-        double[] fg = meetInTheMiddleGains(f.medR(), b.medR()); // {front, back}
-        double[] gg = meetInTheMiddleGains(f.medG(), b.medG());
-        double[] bg = meetInTheMiddleGains(f.medB(), b.medB());
+        double frontMedLuma = f.medLuma();
+        double backMedLuma = b.medLuma();
+        double ratio = frontMedLuma / Math.max(backMedLuma, 1.0);
+        double sqrtRatio = Math.sqrt(ratio);
+        double frontGain = Math.max(0.80, Math.min(1.25, 1.0 / sqrtRatio));
+        double backGain = Math.max(0.80, Math.min(1.35, sqrtRatio));
         return new BalanceGains(
-                String.format(Locale.ROOT, "colorchannelmixer=rr=%.3f:gg=%.3f:bb=%.3f", fg[0], gg[0], bg[0]),
-                String.format(Locale.ROOT, "colorchannelmixer=rr=%.3f:gg=%.3f:bb=%.3f", fg[1], gg[1], bg[1]));
+                String.format(Locale.ROOT, "colorchannelmixer=rr=%.3f:gg=%.3f:bb=%.3f", frontGain, frontGain, frontGain),
+                String.format(Locale.ROOT, "colorchannelmixer=rr=%.3f:gg=%.3f:bb=%.3f", backGain, backGain, backGain));
     }
 
     // Reads a boolean field from the payload (false when absent or non-boolean).
@@ -695,7 +795,7 @@ public final class Main {
             String chain = preprocessFilterChain(denoise, sharpen, resolution);
 
             // autoBalance: measure one mid-clip frame from each lens and fold a
-            // symmetric meet-in-the-middle exposure/white-balance match into the
+            // symmetric meet-in-the-middle exposure match into the
             // per-lens filter chain, so the prepared pair is color-matched on
             // disk (the same sqrt(ratio) split the viewport recommends).
             String frontChain = chain;
