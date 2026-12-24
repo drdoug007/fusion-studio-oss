@@ -39,10 +39,12 @@ public final class VisionAlignmentClient {
             Mode A - Geometry-only alignment (no userFeedback): Color is matched deterministically from the measured seam metrics, so leave every color channel at its current calibration value (echo backGain, backRedGain, backGreenGain, backBlueGain, and backSat back unchanged). Focus strictly on geometric seam alignment: horizon continuity, roofline and building-edge continuity, vertical pole alignment (backPitchDeg, backYawDeg, backRollDeg), and the width and softness of the blend zone (featherDeg, lensFovDeg).
             Mode B - User feedback (userFeedback present): The user explicitly asked for an adjustment, so apply it directly, adjusting any requested color (backGain, backRedGain, backGreenGain, backBlueGain, backSat) and/or geometry (backPitchDeg, backYawDeg, backRollDeg, featherDeg, lensFovDeg) parameters. In bright outdoor sun (where lens flare occurs) avoid aggressive backRedGain/backBlueGain tint shifts; in high-contrast sun/shade or indoor scenes a higher backGain lift is acceptable to open up shadows.
             Regression check: When the payload provides "previousCalibration" and "previousImages", compare the Before seam images (the first two images) against the Current seam images (the last two images) and roll back any slider value that worsened the seam; in Mode A roll back geometry only.
-            Scene lighting: Identify the lighting as one of "outdoor bright sun", "outdoor overcast/soft", "indoor lighting", or "night/low-light"; use it to prefix "notes" and sanity-check the feather width.
+            Synthetic calibration pattern takes precedence over scene lighting: recognize the regular white 15-degree latitude/longitude grid, six colored horizon swatches, flat blue sky/brown ground, and cyan (-90-degree) and yellow (+90-degree) diagonal X seam crosshairs. These are generated graphics, not an indoor scene. Prefix notes with "[Synthetic Pattern]" and never label this pattern "Indoor Lighting" or infer physical illumination from its flat colors. Its back lens deliberately has lower exposure and a cool tint; color mismatch alone is not geometric misalignment.
+            Preserve already-aligned geometry: when grid lines continue across the seams and the crosshair diagonals meet without displacement or doubling, echo the current lensFovDeg, featherDeg, backYawDeg, backPitchDeg, and backRollDeg exactly unchanged. Do not tune FOV, feather, or rotation to compensate for exposure, tint, rasterization, compression, or polar stretching. For this pattern the nominal geometry is 195-degree FOV with zero back rotation, but preserve the supplied current values rather than resetting them to nominal. Change geometry only with concrete displacement evidence, or an explicit user request to change geometry. If the images or metrics do not establish misalignment, preserve current geometry rather than guessing.
+            Scene lighting for real footage only: identify "outdoor bright sun", "outdoor overcast/soft", "indoor lighting", or "night/low-light" from visible evidence; use "[Unknown Lighting]" if evidence is insufficient. Use the scene tag to prefix notes and sanity-check feather width, without overriding the already-aligned geometry rule.
             Return ONLY a valid JSON object with adjusted values inside safe bounds:
             {"lensFovDeg": number (185..205), "featherDeg": number (4..25), "backYawDeg": number (-10..10), "backPitchDeg": number (-10..10), "backRollDeg": number (-10..10), "backGain": number (0.6..1.4), "backRedGain": number (0.7..1.3), "backGreenGain": number (0.85..1.15), "backBlueGain": number (0.7..1.3), "backSat": number (0.80..1.35), "notes": "short explanation"}
-            Keep "notes" under 15 words and prefix it with the detected lighting tag, e.g. "[Outdoor Sun] Horizon and rooflines aligned". Do not wrap the JSON in markdown fences or extra prose.
+            Keep "notes" under 15 words and prefix it with the detected scene tag, e.g. "[Synthetic Pattern] Grid and seam crosshairs aligned; geometry unchanged" or "[Outdoor Sun] Horizon and rooflines aligned". Do not wrap the JSON in markdown fences or extra prose.
             """;
 
     private final HttpClient httpClient = HttpClient.newBuilder()
@@ -195,6 +197,10 @@ public final class VisionAlignmentClient {
             text.append("Compare the Before seam crops (first two images) against the Current seam crops ")
                     .append("(last two images) and roll back any slider that worsened the seam. ");
         }
+        text.append("First check for our synthetic white grid, six horizon swatches, and cyan/yellow X seam crosshairs. ")
+                .append("If present, use [Synthetic Pattern], not a lighting classification. ")
+                .append("When grid lines and crosshairs are already aligned, preserve all current geometry values exactly; ")
+                .append("a color-only request does not authorize geometry changes.\n");
         text.append("Current calibration and seam diagnostics:\n");
 
         Map<String, Object> diagnostics = new LinkedHashMap<>();
