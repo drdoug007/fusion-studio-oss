@@ -63,10 +63,12 @@ const AUTO_ALIGN_KEYS = [
   'backYawDeg',
   'backPitchDeg',
   'backRollDeg',
+  'frontGain',
   'backGain',
   'backRedGain',
   'backGreenGain',
   'backBlueGain',
+  'frontSat',
   'backSat',
 ] as const satisfies readonly (keyof CalibrationParams)[];
 
@@ -81,14 +83,18 @@ const GEOMETRY_ALIGN_KEYS = [
   'backRollDeg',
 ] as const satisfies readonly AutoAlignKey[];
 
-/** Back-lens color fields matched deterministically from the measured seam
- *  metrics when the user gives no feedback: those measured values become the
- *  color baseline and the VLM only refines geometry on top. */
+/** Meet-in-the-middle color fields matched deterministically from the measured
+ *  seam metrics when the user gives no feedback: the exposure ratio and
+ *  saturation are split symmetrically across both lenses (front + back gains
+ *  and sats), those measured values become the color baseline, and the VLM only
+ *  refines geometry on top. */
 const COLOR_MATCH_KEYS = [
+  'frontGain',
   'backGain',
   'backRedGain',
   'backGreenGain',
   'backBlueGain',
+  'frontSat',
   'backSat',
 ] as const satisfies readonly AutoAlignKey[];
 
@@ -1383,15 +1389,18 @@ export default function App() {
       dirtyClipIdRef.current = selectedClip?.id ?? null;
       setCalibration((prev) => {
         const next = { ...prev };
-        // Deterministic color baseline measured from the seam metrics; used
+        // Deterministic meet-in-the-middle color baseline measured from the
+        // seam metrics (exposure + saturation split across both lenses); used
         // only for the button-click run (no explicit user feedback).
         const measuredColor: Partial<Record<AutoAlignKey, number>> | undefined = feedback
           ? undefined
           : {
+              frontGain: analysis.metrics.recommendedFrontGain,
               backGain: analysis.metrics.recommendedBackGain,
               backRedGain: analysis.metrics.recommendedBackRedGain,
               backGreenGain: analysis.metrics.recommendedBackGreenGain,
               backBlueGain: analysis.metrics.recommendedBackBlueGain,
+              frontSat: analysis.metrics.recommendedFrontSat,
               backSat: analysis.metrics.recommendedBackSat,
             };
         for (const key of GEOMETRY_ALIGN_KEYS) {

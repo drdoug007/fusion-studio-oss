@@ -77,23 +77,29 @@ export interface CalibrationParams {
 
 /** Numeric seam diagnostics + crop snapshots returned by analyzeSeamMetrics().
  *  The per-seam luma ratios are front/back luma medians measured within the
- *  20-pixel band adjacent to each vertical stitch seam, over well-exposed
- *  (18 < luma < 225) pixels only; the shift values are the best vertical
- *  alignment offset in pixels (searched over [-12, +12]) for the front vs. back
- *  lens columns on either side of the seam. The recommended fields convert the
- *  pooled front/back medians — which ignore a handful of blown-out sun-flare
- *  edge pixels entirely, unlike a mean — into the exact physical corrections to
- *  apply. */
+ *  20-pixel band adjacent to each vertical stitch seam, over the lower 70% of
+ *  crop rows (horizon/ground) and well-exposed (18 < luma < 185) pixels only,
+ *  so blown-out sky/sun glare can never skew the medians; the shift values are
+ *  the best vertical alignment offset in pixels (searched over [-12, +12]) for
+ *  the front vs. back lens columns on either side of the seam. The recommended
+ *  fields convert the pooled front/back medians — which ignore a handful of
+ *  blown-out sun-flare edge pixels entirely, unlike a mean — into full-strength
+ *  meet-in-the-middle corrections: the exposure ratio is split symmetrically
+ *  (sqrt) across both lenses' gains, and saturation is matched the same way, so
+ *  the bright and dark hemispheres converge on a shared middle exposure without
+ *  clipping highlights on the brighter lens. */
 export interface SeamAnalysis {
     metrics: {
         leftLumaRatio: number;
         rightLumaRatio: number;
         leftVerticalShiftPx: number;
         rightVerticalShiftPx: number;
+        recommendedFrontGain: number;
         recommendedBackGain: number;
         recommendedBackRedGain: number;
         recommendedBackGreenGain: number;
         recommendedBackBlueGain: number;
+        recommendedFrontSat: number;
         recommendedBackSat: number;
         recommendedPitchDeltaDeg: number;
     };
@@ -106,9 +112,9 @@ const SEAM_CROP_PX = 256;
 /** Vertical offsets (in pixels) probed when searching for the best seam alignment. */
 const SEAM_SHIFT_RANGE = 12;
 /** Width (in pixels) of the band on each side of the crop centerline whose
- *  well-exposed (18 < luma < 225) pixels are measured (x = 108..127 and
+ *  well-exposed (18 < luma < 185) pixels are measured (x = 108..127 and
  *  128..147 for the 256px crop), so that only the pixels actually touching the
- *  stitch seam count and vignette/black or blown-out flare regions can never
+ *  stitch seam count and vignette/black or blown-out glare regions can never
  *  skew the ratios. */
 const SEAM_EDGE_BAND_PX = 20;
 
@@ -148,10 +154,12 @@ function readSeamCrop(renderer: THREE.WebGLRenderer, uCenter: number, vCenter: n
 /** Per-sample values (Rec. 601 luma, raw red/green/blue, and chroma
  *  saturation = max(R,G,B) - min(R,G,B)) for every well-exposed pixel in the
  *  SEAM_EDGE_BAND_PX-wide column band on one side of a seam crop's centerline,
- *  i.e. the pixels actually touching the stitch seam. Pixels with luma <= 18
- *  (vignette/black) or luma >= 225 (blown-out sun flare) are skipped, and the
- *  arrays are consumed by median(), so a few extreme flare pixels are ignored
- *  entirely rather than skewing a per-channel mean. */
+ *  i.e. the pixels actually touching the stitch seam. Only the lower 70% of
+ *  rows (y >= floor(height * 0.3)) are sampled — the horizon/ground — so
+ *  blown-out sky/sun glare in the top of the crop can never skew the medians.
+ *  Pixels with luma <= 18 (vignette/black) or luma >= 185 (blown-out glare)
+ *  are skipped, and the arrays are consumed by median(), so a few extreme
+ *  flare pixels are ignored entirely rather than skewing a per-channel mean. */
 interface BandSamples {
     luma: number[];
     red: number[];
@@ -166,12 +174,14 @@ function halfBandSamples(crop: SeamCrop, side: 'left' | 'right'): BandSamples {
         ? SEAM_CROP_PX / 2 - SEAM_EDGE_BAND_PX
         : SEAM_CROP_PX / 2;
     const samples: BandSamples = { luma: [], red: [], green: [], blue: [], saturation: [] };
-    for (let y = 0; y < SEAM_CROP_PX; y++) {
+    // Horizon/ground rows only (lower 70% of the crop): blown-out sky/sun
+    // glare in the top rows must not pollute the seam medians.
+    for (let y = Math.floor(SEAM_CROP_PX * 0.3); y < SEAM_CROP_PX; y++) {
         const rowBase = y * SEAM_CROP_PX * 4;
         for (let x = xStart; x < xStart + SEAM_EDGE_BAND_PX; x++) {
             const idx = rowBase + x * 4;
             const luma = lumaAt(data, idx);
-            if (!(luma > 18 && luma < 225)) continue; // black or blown-out flare pixels
+            if (!(luma > 18 && luma < 185)) continue; // black or blown-out glare pixels
             const r = data[idx];
             const g = data[idx + 1];
             const b = data[idx + 2];
@@ -429,6 +439,22 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
     // Toggles the floating front/back lens preview strip. When hidden, both <video>
     // elements stay mounted inside the collapsed card so WKWebView keeps decoding.
     const [showSources, setShowSources] = useState(true);
+    // Expands the floating PiP into a full-window side-by-side comparison of both
+    // lenses; hiding the sources or pressing Escape collapses it again.
+    const [expandedSources, setExpandedSources] = useState(false);
+
+    // Escape collapses the expanded side-by-side source view.
+    useEffect(() => {
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') setExpandedSources(false);
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, []);
+
+    // The expanded comparison view is only shown while the source strip itself
+    // is visible, so hiding the Sources strip always collapses it.
+    const showExpanded = showSources && expandedSources;
 
     const formatTime = (sec: number) => {
         if (!Number.isFinite(sec) || sec < 0) return '00:00';
@@ -618,20 +644,32 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
             const frontMedSat = median(poolField('saturation', [leftFront, rightFront]));
             const backMedSat = median(poolField('saturation', [leftBack, rightBack]));
 
-            // The exposure ratio the back lens needs to match the front; each
-            // per-channel gain divides that luma ratio out so only the color
-            // temperature — not absolute brightness — is corrected.
-            const lumaRatio = backMedLuma > 0 ? frontMedLuma / backMedLuma : 1;
-            const recommendedBackGain = Number(
-                clamp(frontMedLuma / Math.max(backMedLuma, 1), 0.80, 1.35).toFixed(2));
+            // Meet-in-the-middle exposure: split the front/back luma ratio
+            // symmetrically (sqrt) between both lenses — the front is pulled down
+            // by 1/sqrt(ratio) and the back lifted by sqrt(ratio) — so the bright
+            // and dark hemispheres converge on a shared middle exposure instead
+            // of pushing the brighter lens into clipping.
+            const ratio = backMedLuma > 0 ? frontMedLuma / backMedLuma : 1;
+            const sqrtRatio = Math.sqrt(ratio);
+            const recommendedFrontGain = Number(clamp(1 / sqrtRatio, 0.75, 1.25).toFixed(2));
+            const recommendedBackGain = Number(clamp(sqrtRatio, 0.75, 1.35).toFixed(2));
+            // Per-channel gains remove only the color-temperature difference: each
+            // front/back channel ratio is divided by the back's new exposure
+            // factor (sqrtRatio), so absolute brightness is carried by backGain
+            // alone and the RGB gains stay close to 1.
             const recommendedBackRedGain = Number(
-                clamp((frontMedR / Math.max(backMedR, 1)) / lumaRatio, 0.88, 1.12).toFixed(2));
+                clamp((frontMedR / Math.max(backMedR, 1)) / sqrtRatio, 0.88, 1.12).toFixed(2));
             const recommendedBackGreenGain = Number(
-                clamp((frontMedG / Math.max(backMedG, 1)) / lumaRatio, 0.92, 1.08).toFixed(2));
+                clamp((frontMedG / Math.max(backMedG, 1)) / sqrtRatio, 0.92, 1.08).toFixed(2));
             const recommendedBackBlueGain = Number(
-                clamp((frontMedB / Math.max(backMedB, 1)) / lumaRatio, 0.88, 1.12).toFixed(2));
+                clamp((frontMedB / Math.max(backMedB, 1)) / sqrtRatio, 0.88, 1.12).toFixed(2));
+            // Saturation matching, split the same way: each lens moves halfway
+            // toward the other's chroma. The wider 1.40 ceiling compensates for
+            // the slight hue fade a sub-1.0 gain introduces.
+            const recommendedFrontSat = Number(
+                clamp(Math.sqrt(backMedSat / Math.max(frontMedSat, 1)), 0.85, 1.40).toFixed(2));
             const recommendedBackSat = Number(
-                clamp(frontMedSat / Math.max(backMedSat, 1), 0.85, 1.25).toFixed(2));
+                clamp(Math.sqrt(frontMedSat / Math.max(backMedSat, 1)), 0.85, 1.40).toFixed(2));
             const recommendedPitchDeltaDeg = Number((
                 ((leftShift - rightShift) * 0.5) * (180 / renderer.domElement.height)
             ).toFixed(2));
@@ -642,10 +680,12 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
                     rightLumaRatio,
                     leftVerticalShiftPx: leftShift,
                     rightVerticalShiftPx: rightShift,
+                    recommendedFrontGain,
                     recommendedBackGain,
                     recommendedBackRedGain,
                     recommendedBackGreenGain,
                     recommendedBackBlueGain,
+                    recommendedFrontSat,
                     recommendedBackSat,
                     recommendedPitchDeltaDeg,
                 },
@@ -1077,13 +1117,30 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
                 className="w-full h-full cursor-grab active:cursor-grabbing"
             />
 
-            {/* Floating front/back lens preview strip */}
-            {/* Floating front/back lens preview strip */}
-            <div className={`absolute top-3 left-3 z-20 flex gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950/90 p-1.5 shadow-lg ${showSources ? '' : 'opacity-0 pointer-events-none w-4 h-4'}`}>
-                <div className="relative shrink-0">
+            {/* Floating front/back lens preview strip. Click either tile to expand
+                into a full-window side-by-side comparison of both lenses; click
+                again, hit the Shrink button, or press Escape to collapse. */}
+            <div className={showExpanded
+                ? 'fixed inset-4 z-50 flex items-center justify-center gap-4 rounded-xl border border-zinc-700 bg-zinc-950/95 p-4 shadow-2xl backdrop-blur-sm transition-all duration-200'
+                : `absolute top-3 left-3 z-20 flex gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950/90 p-1.5 shadow-lg transition-all duration-200 ${showSources ? '' : 'opacity-0 pointer-events-none w-4 h-4'}`}>
+                {showExpanded && (
+                    <button
+                        onClick={() => setExpandedSources(false)}
+                        title="Shrink back to the compact preview strip (Esc)"
+                        className="absolute right-3 top-3 z-10 rounded-md border border-zinc-600 bg-zinc-900/80 px-2.5 py-1 text-xs font-medium text-zinc-200 hover:bg-zinc-800"
+                    >
+                        Shrink (Esc)
+                    </button>
+                )}
+                <div
+                    className={showExpanded ? 'relative flex h-full flex-1 cursor-pointer' : 'relative shrink-0 cursor-pointer'}
+                    onClick={() => setExpandedSources((v) => !v)}
+                >
                     <video
                         ref={frontVideoRef}
-                        className="block w-28 h-28 object-cover rounded"
+                        className={showExpanded
+                            ? 'flex-1 h-full max-h-[85vh] object-contain rounded-lg bg-black'
+                            : 'block w-28 h-28 object-cover rounded'}
                         onError={(e) => {
                             const err = e.currentTarget.error;
                             console.error('Front video load error:', err);
@@ -1093,10 +1150,15 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
                         FRONT
                     </span>
                 </div>
-                <div className="relative shrink-0">
+                <div
+                    className={showExpanded ? 'relative flex h-full flex-1 cursor-pointer' : 'relative shrink-0 cursor-pointer'}
+                    onClick={() => setExpandedSources((v) => !v)}
+                >
                     <video
                         ref={backVideoRef}
-                        className="block w-28 h-28 object-cover rounded"
+                        className={showExpanded
+                            ? 'flex-1 h-full max-h-[85vh] object-contain rounded-lg bg-black'
+                            : 'block w-28 h-28 object-cover rounded'}
                         onError={(e) => {
                             const err = e.currentTarget.error;
                             console.error('Back video load error:', err);
@@ -1123,7 +1185,12 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
         </span>
 
                 <button
-                    onClick={() => setShowSources((v) => !v)}
+                    onClick={() => {
+                        const next = !showSources;
+                        setShowSources(next);
+                        // Hiding the strip also collapses the expanded comparison view.
+                        if (!next) setExpandedSources(false);
+                    }}
                     title={showSources ? 'Hide the raw lens preview strip' : 'Show the raw lens preview strip'}
                     className={`rounded px-2 py-1 font-mono text-xs transition-colors shrink-0 ${
                         showSources ? 'bg-zinc-700 text-zinc-200 hover:bg-zinc-600' : 'bg-zinc-800 text-zinc-500 hover:bg-zinc-700'
