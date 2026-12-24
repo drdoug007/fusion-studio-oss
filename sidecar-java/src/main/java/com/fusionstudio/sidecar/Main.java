@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -33,6 +34,7 @@ import java.security.MessageDigest;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -96,6 +98,8 @@ public final class Main {
         server.createContext("/preprocess-cache", Main::handlePreprocessCache);
         server.createContext("/save-diagnostics", Main::handleSaveDiagnostics);
         server.createContext("/test-pattern", Main::handleTestPattern);
+        server.createContext("/devices", Main::handleDevices);
+        server.createContext("/import-device", Main::handleImportDevice);
 
         server.start();
         int port = server.getAddress().getPort();
@@ -107,6 +111,134 @@ public final class Main {
     private static void handleHealth(HttpExchange ex) throws IOException {
         if (handleCorsPreflight(ex)) return;
         sendJson(ex, 200, "{\"status\":\"ok\",\"java\":\"" + Runtime.version() + "\"}");
+    }
+
+    private static void handleDevices(HttpExchange ex) throws IOException {
+        if (handleCorsPreflight(ex)) return;
+        if (!"GET".equalsIgnoreCase(ex.getRequestMethod())) {
+            sendJson(ex, 405, Json.write(Map.of("error", "Method not allowed")));
+            return;
+        }
+        try {
+            List<String> frontVolumes = new ArrayList<>();
+            List<String> backVolumes = new ArrayList<>();
+            var clips = new HashSet<String>();
+            long totalBytes = 0;
+            Path volumes = Path.of("/Volumes");
+            if (Files.isDirectory(volumes)) {
+                try (Stream<Path> mounted = Files.list(volumes)) {
+                    for (Path volume : mounted.sorted().toList()) {
+                        for (String folder : List.of("100GFRNT", "100GBACK")) {
+                            Path source = volume.resolve("DCIM").resolve(folder);
+                            if (!Files.isDirectory(source) || !Files.isReadable(source)) continue;
+                            (folder.equals("100GFRNT") ? frontVolumes : backVolumes).add(source.toString());
+                            for (Path file : deviceMediaFiles(source)) {
+                                totalBytes += Files.size(file);
+                                Matcher match = FUSION_PATTERN.matcher(file.getFileName().toString());
+                                if (match.matches()) {
+                                    String prefix = match.group(1).toUpperCase(Locale.ROOT);
+                                    // Count a front/back pair once, retaining chapter numbers.
+                                    clips.add((prefix.startsWith("GP") ? "" : prefix.substring(2) + "_")
+                                            + match.group(2));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            sendJson(ex, 200, Json.write(Map.of("frontVolumes", frontVolumes, "backVolumes", backVolumes,
+                    "usbCameraDetected", usbFusionCameraDetected(), "clipCount", clips.size(), "totalBytes", totalBytes)));
+        } catch (IOException e) {
+            sendJson(ex, 500, Json.write(Map.of("error", e.toString())));
+        }
+    }
+
+    private static boolean usbFusionCameraDetected() {
+        Process process = null;
+        try {
+            process = new ProcessBuilder("/usr/sbin/ioreg", "-p", "IOUSB", "-l")
+                    .redirectErrorStream(true).start();
+            Process running = process;
+            CompletableFuture<FfmpegResult> output = CompletableFuture.supplyAsync(
+                    () -> drainAndWait(running), FFMPEG_OUTPUT_EXECUTOR);
+            if (!process.waitFor(10, TimeUnit.SECONDS)) return false;
+            FfmpegResult result = output.join();
+            String usb = result.log().toLowerCase(Locale.ROOT);
+            return result.exitCode() == 0 && (usb.contains("gopro") || usb.contains("fusion"));
+        } catch (IOException e) {
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        } finally {
+            if (process != null && process.isAlive()) process.destroyForcibly();
+        }
+    }
+
+    private static List<Path> deviceMediaFiles(Path directory) throws IOException {
+        try (Stream<Path> files = Files.list(directory)) {
+            return files.filter(Files::isRegularFile).filter(file -> {
+                String name = file.getFileName().toString().toUpperCase(Locale.ROOT);
+                return name.endsWith(".MP4") || name.endsWith(".LRV") || name.endsWith(".WAV");
+            }).sorted().toList();
+        }
+    }
+
+    private static Path deviceImportPath(String value) {
+        if (value.isBlank()) throw new IllegalArgumentException("Required fields: frontDir, backDir, destDir");
+        if (value.equals("~")) value = System.getProperty("user.home");
+        else if (value.startsWith("~/")) value = System.getProperty("user.home") + value.substring(1);
+        return Path.of(value).toAbsolutePath().normalize();
+    }
+
+    private static void handleImportDevice(HttpExchange ex) throws IOException {
+        if (handleCorsPreflight(ex)) return;
+        if (!"POST".equalsIgnoreCase(ex.getRequestMethod())) {
+            sendJson(ex, 405, Json.write(Map.of("error", "Method not allowed")));
+            return;
+        }
+        Map<String, Object> payload;
+        try {
+            payload = Json.parseObject(new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+        } catch (RuntimeException e) {
+            sendJson(ex, 400, Json.write(Map.of("error", "Invalid JSON body")));
+            return;
+        }
+        try {
+            Path front = deviceImportPath(stringField(payload, "frontDir"));
+            Path back = deviceImportPath(stringField(payload, "backDir"));
+            Path destination = deviceImportPath(stringField(payload, "destDir"));
+            if (!Files.isDirectory(front) || !Files.isDirectory(back)) {
+                throw new IllegalArgumentException("frontDir and backDir must be existing directories");
+            }
+            int copiedFiles = 0;
+            long bytes = 0;
+            for (boolean isBack : new boolean[]{false, true}) {
+                Path source = isBack ? back : front;
+                Path target = destination.resolve(isBack ? "100GBACK" : "100GFRNT");
+                Files.createDirectories(target);
+                for (Path file : deviceMediaFiles(source)) {
+                    Path output = target.resolve(file.getFileName());
+                    long size = Files.size(file);
+                    if (Files.exists(output) && Files.size(output) == size) continue;
+                    Path pending = Files.createTempFile(target, ".fusion-import-", ".part");
+                    try {
+                        Files.copy(file, pending, StandardCopyOption.REPLACE_EXISTING);
+                        if (Files.size(pending) != size) throw new IOException("Source changed while copying " + file);
+                        Files.move(pending, output, StandardCopyOption.REPLACE_EXISTING);
+                    } finally {
+                        Files.deleteIfExists(pending);
+                    }
+                    copiedFiles++;
+                    bytes += size;
+                }
+            }
+            sendJson(ex, 200, Json.write(Map.of("dir", destination.toString(), "copiedFiles", copiedFiles, "bytes", bytes)));
+        } catch (IllegalArgumentException e) {
+            sendJson(ex, 400, Json.write(Map.of("error", e.toString())));
+        } catch (IOException e) {
+            sendJson(ex, 500, Json.write(Map.of("error", e.toString())));
+        }
     }
 
     private static void handleTestPattern(HttpExchange ex) throws IOException {

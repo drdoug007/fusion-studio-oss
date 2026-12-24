@@ -28,6 +28,14 @@ interface Clip {
   preparedBack?: string;
 }
 
+interface DetectedDevices {
+  frontVolumes: string[];
+  backVolumes: string[];
+  usbCameraDetected: boolean;
+  clipCount: number;
+  totalBytes: number;
+}
+
 /** Enhancement options applied per lens by the sidecar's /preprocess endpoint:
  *  hqdn3d temporal/spatial denoise, CAS detail sharpening, auto exposure/color
  *  balance, and the square master resolution (2704×2704 or 2048×2048). */
@@ -383,6 +391,43 @@ export default function App() {
   // --- Library state ---
   const [folderPath, setFolderPath] = useState<string | null>(null);
   const [loadingTestPattern, setLoadingTestPattern] = useState(false);
+  const [detectedDevices, setDetectedDevices] = useState<DetectedDevices | null>(null);
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [importingDevice, setImportingDevice] = useState(false);
+  const [deviceError, setDeviceError] = useState<string | null>(null);
+
+  const refreshDevices = useCallback(async (signal?: AbortSignal) => {
+    if (!apiBaseUrl) return;
+    try {
+      const response = await fetch(`${apiBaseUrl}/devices`, { signal });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const devices: DetectedDevices = await response.json();
+      if (signal?.aborted) return;
+      setDetectedDevices(devices);
+      setDeviceError(null);
+    } catch (error) {
+      if (signal?.aborted) return;
+      setDeviceError(`Device scan failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }, [apiBaseUrl]);
+
+  useEffect(() => {
+    setDetectedDevices(null);
+    const controller = new AbortController();
+    let pending = false;
+    const poll = async () => {
+      if (pending) return;
+      pending = true;
+      try { await refreshDevices(controller.signal); }
+      finally { pending = false; }
+    };
+    void poll();
+    const timer = window.setInterval(() => { void poll(); }, 8000);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+    };
+  }, [refreshDevices]);
   const [clips, setClips] = useState<Clip[]>([]);
   const [selectedClip, setSelectedClip] = useState<Clip | null>(null);
   const [telemetry, setTelemetry] = useState<TelemetryData | null>(null);
@@ -1042,6 +1087,25 @@ export default function App() {
     }
   };
 
+  const importDevice = async (frontDir: string, backDir: string, destDir: string) => {
+    if (!apiBaseUrl || importingDevice) return;
+    setImportingDevice(true);
+    try {
+      const response = await fetch(`${apiBaseUrl}/import-device`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ frontDir, backDir, destDir }),
+      });
+      const data: { dir: string; copiedFiles: number; bytes: number; error?: string } = await response.json();
+      if (!response.ok) throw new Error(data.error ?? `HTTP ${response.status}`);
+      await loadFolder(data.dir);
+      setStatusMessage(`Imported ${data.copiedFiles} files (${(data.bytes / 1e9).toFixed(2)} GB)`);
+      setShowImportModal(false);
+    } finally {
+      setImportingDevice(false);
+    }
+  };
+
   // --- Select a clip and load its gyro telemetry ---
   const selectClip = async (clip: Clip) => {
     // Keyframes and the trim range belong to the selected clip; drop them when
@@ -1630,7 +1694,7 @@ export default function App() {
 
         {/* Folder picker */}
         <div className="border-b border-zinc-800 p-4">
-          <div className="flex items-stretch gap-2">
+          <div className="flex flex-wrap items-stretch gap-2">
           <button
             onClick={selectFolder}
             disabled={scanning || loadingTestPattern || busy || !apiBaseUrl}
@@ -1652,6 +1716,16 @@ export default function App() {
             className="shrink-0 rounded-lg bg-zinc-800 px-2 py-2 text-[11px] font-medium text-zinc-200 hover:bg-zinc-700 disabled:cursor-not-allowed disabled:text-zinc-500"
           >
             {loadingTestPattern ? 'Generating…' : 'Test Pattern'}
+          </button>
+          <button
+            onClick={() => setShowImportModal(true)}
+            disabled={scanning || loadingTestPattern || busy || importingDevice || !apiBaseUrl}
+            className="flex items-center justify-center gap-1.5 rounded-lg bg-zinc-800 px-2 py-2 text-[11px] font-medium text-zinc-200 hover:bg-zinc-700 disabled:opacity-50"
+          >
+            {!!detectedDevices && (detectedDevices.frontVolumes.length > 0 || detectedDevices.backVolumes.length > 0 || detectedDevices.usbCameraDetected) && (
+              <span className="h-2 w-2 rounded-full bg-emerald-400" aria-label="GoPro detected" />
+            )}
+            Import from GoPro
           </button>
           </div>
           {folderPath && (
@@ -2078,6 +2152,17 @@ export default function App() {
         </div>
       )}
 
+      {showImportModal && (
+        <ImportDeviceModal
+          devices={detectedDevices}
+          scanError={deviceError}
+          importing={importingDevice}
+          onRefresh={() => refreshDevices()}
+          onImport={importDevice}
+          onClose={() => setShowImportModal(false)}
+        />
+      )}
+
       {/* ================= Preprocess / Enhance Footage screen ================= */}
       {showPreprocessModal && (
         <PreprocessModal
@@ -2110,6 +2195,78 @@ export default function App() {
  *  (e.g. 428 MB, 0 MB). */
 function formatBytesMB(bytes: number): string {
   return `${Math.round(bytes / 1048576)} MB`;
+}
+
+function ImportDeviceModal({ devices, scanError, importing, onRefresh, onImport, onClose }: {
+  devices: DetectedDevices | null;
+  scanError: string | null;
+  importing: boolean;
+  onRefresh: () => Promise<void>;
+  onImport: (frontDir: string, backDir: string, destDir: string) => Promise<void>;
+  onClose: () => void;
+}) {
+  const [frontChoice, setFrontChoice] = useState('');
+  const [backChoice, setBackChoice] = useState('');
+  const [destination, setDestination] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const frontVolumes = devices?.frontVolumes ?? [];
+  const backVolumes = devices?.backVolumes ?? [];
+  const front = frontVolumes.includes(frontChoice) ? frontChoice : (frontVolumes[0] ?? '');
+  const back = backVolumes.includes(backChoice) ? backChoice : (backVolumes[0] ?? '');
+  const chooseDestination = async () => {
+    try {
+      const folder = await open({ directory: true, multiple: false });
+      if (!folder) return;
+      const now = new Date();
+      const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      setDestination(`${folder.replace(/\/$/, '')}/${date}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+      <div role="dialog" aria-modal="true" aria-labelledby="import-device-title" className="max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-xl border border-zinc-700 bg-zinc-950 p-5 shadow-xl">
+        <div className="flex items-center justify-between gap-3">
+          <h2 id="import-device-title" className="text-sm font-semibold">Import from GoPro</h2>
+          <button autoFocus onClick={onClose} disabled={importing} className="text-xs text-zinc-400 hover:text-white disabled:opacity-40">Close</button>
+        </div>
+        {([['Front SD card', frontVolumes, front, setFrontChoice], ['Back SD card', backVolumes, back, setBackChoice]] as const).map(([label, volumes, value, setValue]) => (
+          <label key={label} className="block space-y-1 text-xs text-zinc-400">
+            <span>{label}</span>
+            <select value={value} onChange={(event) => setValue(event.target.value)} disabled={importing || volumes.length === 0} className="w-full rounded border border-zinc-700 bg-zinc-900 p-2 text-zinc-200 disabled:opacity-50">
+              {volumes.length === 0 && <option value="">No card detected</option>}
+              {volumes.map((path) => <option key={path} value={path}>{path}</option>)}
+            </select>
+          </label>
+        ))}
+        <div className="flex items-center justify-between gap-3 text-xs text-zinc-400">
+          <span>{devices ? `${devices.clipCount} clips · ${(devices.totalBytes / 1e9).toFixed(2)} GB` : 'Scanning devices…'}</span>
+          <button disabled={refreshing || importing} className="rounded bg-zinc-800 px-3 py-2 text-zinc-200 disabled:opacity-40" onClick={async () => {
+            setRefreshing(true);
+            try { await onRefresh(); } finally { setRefreshing(false); }
+          }}>{refreshing ? 'Refreshing…' : 'Refresh Devices'}</button>
+        </div>
+        {devices?.usbCameraDetected && frontVolumes.length === 0 && backVolumes.length === 0 && (
+          <p className="rounded bg-emerald-500/10 p-3 text-xs leading-relaxed text-emerald-300">GoPro Fusion detected via USB-C. To mount the SD cards as volumes on macOS, insert the dual microSD cards into a reader (or switch USB connection mode).</p>
+        )}
+        <label className="block space-y-1 text-xs text-zinc-400">
+          <span>Destination workspace</span>
+          <div className="flex gap-2">
+            <input value={destination} onChange={(event) => setDestination(event.target.value)} placeholder="Choose a folder for a dated workspace" disabled={importing} className="min-w-0 flex-1 rounded border border-zinc-700 bg-zinc-900 p-2 text-zinc-200" />
+            <button type="button" onClick={chooseDestination} disabled={importing} className="rounded bg-zinc-800 px-3 text-zinc-200 disabled:opacity-40">Choose…</button>
+          </div>
+        </label>
+        {(error || scanError) && <p role="alert" className="break-words text-xs text-red-400">{error ?? scanError}</p>}
+        <button disabled={importing || !front || !back || !destination.trim() || !!scanError} className="w-full rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-zinc-800 disabled:text-zinc-500" onClick={async () => {
+          setError(null);
+          try { await onImport(front, back, destination.trim()); }
+          catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+        }}>{importing ? 'Importing files…' : 'Import & Open Folder'}</button>
+      </div>
+    </div>
+  );
 }
 
 /** Return the last path segment of a file path (handles / and \ separators). */

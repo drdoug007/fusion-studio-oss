@@ -29,7 +29,7 @@
 
 ## In Progress / Next Up
 
-- [ ] **Direct GoPro Fusion USB / SD Card Device Detection & Import:** Auto-detect connected GoPro Fusion camera volumes/cards under /Volumes (and ImageCaptureCore / MTP) to scan and import dual-card clips directly into a local workspace.
+- [X] **Direct GoPro Fusion USB / SD Card Device Detection & Import:** Detect Fusion SD card folders under /Volumes and USB cameras via ioreg; select and import dual-card clips into a local workspace from the sidebar.
 
 - [X] **Preprocess & Topaz-Style Video Enhancement Pipeline:** Preprocess / Enhance Footage screen with `hqdn3d` temporal denoise, CAS detail sharpening, auto lens exposure/color match, 2704×2704 master / 2048×2048 fast targets, a sequential per-clip queue (live progress + cancel), and automatic use of the prepared pair for preview proxies and exports with **Prepared** badges in the sidebar.
 - [X] **Auto Exposure/Color Equalization in Preprocess (`autoBalance`):** Compute per-clip median front-vs-back luma and white-balance gains during `POST /preprocess` and bake `colorchannelmixer` equalization directly into the prepared intermediate files.
