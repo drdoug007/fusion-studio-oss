@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Command, type Child } from '@tauri-apps/plugin-shell';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import {
@@ -352,7 +352,7 @@ async function derivePreparedPaths(
       new TextEncoder().encode(`${front}|${back}`),
     );
     const hex = Array.from(new Uint8Array(digest).slice(0, 6))
-      .map((b) => b.toString(16).padStart(2, '0'))
+      .map((b) => (b & 0xff).toString(16).padStart(2, '0'))
       .join('');
     const parent = front.replace(/[/\\][^/\\]*$/, '');
     const root = parent.replace(/[/\\][^/\\]*$/, '');
@@ -379,6 +379,11 @@ export default function App() {
   // sidecar's /proxy endpoint. The viewport plays these instead of the full-res
   // source files; exports still use selectedClip.front/back directly.
   const [proxyPaths, setProxyPaths] = useState<{ front: string; back: string } | null>(null);
+  // Non-null when the last /proxy attempt for the selected clip failed: the
+  // viewport overlay shows the message + a Retry button instead of an endless
+  // spinner. `proxyAttempt` is bumped by Retry to re-run the /proxy effect.
+  const [proxyError, setProxyError] = useState<string | null>(null);
+  const [proxyAttempt, setProxyAttempt] = useState(0);
   // --- Hardware proxy cache readout: total disk usage of the sidecar's
   // cached 1024×1024 preview proxies (${TMPDIR}/fusion_proxies) ---
   const [proxyCache, setProxyCache] = useState<{ bytes: number; files: number } | null>(null);
@@ -587,6 +592,12 @@ export default function App() {
     total: number;
     clipId: string;
   } | null>(null);
+  // The most recent clip that failed in the queue (cleared when a new run
+  // starts), surfaced in the modal footer and the status bar.
+  const [preprocessFailure, setPreprocessFailure] = useState<{
+    clipId: string;
+    error: string;
+  } | null>(null);
 
   const childRef = useRef<Child | null>(null);
   const viewportRef = useRef<FusionViewportHandle | null>(null);
@@ -709,6 +720,30 @@ export default function App() {
     [usePreparedSources],
   );
 
+  // True when the clip's prepared pair is the active render source. The
+  // sidecar frame-aligns the pair at encode time, so the raw pair's tmcd
+  // start-frame offset must not be applied again: the viewport gets
+  // backOffsetSec zeroed and the export endpoints get skipTimecodeSync=true,
+  // or the clip would be time-shifted twice.
+  const isPreparedActive = useCallback(
+    (clip: Clip) =>
+      usePreparedSources &&
+      clip.hasPrepared === true &&
+      !!clip.preparedFront &&
+      !!clip.preparedBack,
+    [usePreparedSources],
+  );
+
+  // Telemetry as the viewport should consume it: identical to the sidecar's
+  // response except that prepared sources carry backOffsetSec = 0 (see
+  // isPreparedActive above).
+  const effectiveTelemetry = useMemo<TelemetryData | null>(() => {
+    if (!telemetry) return null;
+    if (!selectedClip || !isPreparedActive(selectedClip)) return telemetry;
+    if (!telemetry.backOffsetSec) return telemetry;
+    return { ...telemetry, backOffsetSec: 0 };
+  }, [telemetry, selectedClip, isPreparedActive]);
+
   // --- Preview proxy: ask the sidecar for a lightweight 1024×1024 transcode of
   // the selected clip's effective sources so the viewport scrubs/precues fast.
   // With "use prepared sources" enabled the enhanced pair is transcoded instead,
@@ -717,6 +752,7 @@ export default function App() {
     if (!selectedClip || !apiBaseUrl) return;
     let cancelled = false;
     setProxyPaths(null);
+    setProxyError(null);
     setStatusMessage('Generating fast preview proxy…');
     const sources = resolveClipSources(selectedClip);
     (async () => {
@@ -730,12 +766,14 @@ export default function App() {
         const data = await res.json();
         if (!cancelled) {
           setProxyPaths({ front: data.front, back: data.back });
+          setProxyError(null);
           setStatusMessage(null);
           refreshProxyCache();
         }
       } catch (e) {
         if (!cancelled) {
           setProxyPaths(null);
+          setProxyError(e instanceof Error ? e.message : String(e));
           setStatusMessage(
             `Preview proxy failed: ${e instanceof Error ? e.message : String(e)}`,
           );
@@ -745,7 +783,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [selectedClip, apiBaseUrl, refreshProxyCache, resolveClipSources]);
+  }, [selectedClip, apiBaseUrl, refreshProxyCache, resolveClipSources, proxyAttempt]);
 
   // Refresh the readout whenever the sidecar becomes reachable.
   useEffect(() => {
@@ -871,12 +909,13 @@ export default function App() {
       const res = await fetch(`${apiBaseUrl}/scan?dir=${encodeURIComponent(dir)}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data: Clip[] = await res.json();
-      // /scan reports hasPrepared but not the prepared pair's paths: mirror the
-      // sidecar's on-disk layout so clips enhanced in a previous session keep
-      // using their prepared sources automatically.
+      // /scan already reports the prepared pair's paths; only fall back to
+      // mirroring the sidecar's on-disk layout when a field is missing (older
+      // sidecar builds) so clips enhanced in a previous session keep using
+      // their prepared sources automatically.
       const enriched = await Promise.all(
         data.map(async (c) => {
-          if (!c.hasPrepared) return c;
+          if (!c.hasPrepared || (c.preparedFront && c.preparedBack)) return c;
           const derived = await derivePreparedPaths(c.front, c.back);
           return derived
             ? { ...c, preparedFront: derived.front, preparedBack: derived.back }
@@ -981,6 +1020,11 @@ export default function App() {
       if (trimRange.end !== null && trimRange.end > trimRange.start) {
         params.append('endSec', String(trimRange.end));
       }
+      // Prepared pairs are already frame-aligned at encode time; skip the tmcd
+      // -itsoffset so the back lens is not time-shifted a second time.
+      if (isPreparedActive(selectedClip)) {
+        params.append('skipTimecodeSync', 'true');
+      }
       const res = await fetch(`${apiBaseUrl}/export?${params.toString()}`);
       const data = (await res.json()) as {
         status?: string;
@@ -1009,7 +1053,16 @@ export default function App() {
     setExporting(true);
     setStatusMessage('Exporting 16:9 OverCapture MP4…');
     try {
-      const curve = viewportRef.current?.buildOvercaptureCurve(30) ?? '';
+      const viewport = viewportRef.current;
+      // Manual framing without keyframes: bake the on-screen camera as a single
+      // t=0 keyframe so the export matches the exact view the user is seeing
+      // (sampleKeyframes holds a lone key's framing for the whole clip).
+      let curveKeyframes = keyframes;
+      if (curveKeyframes.length === 0) {
+        const cam = viewport?.getCameraState();
+        if (cam) curveKeyframes = [{ time: 0, ...cam }];
+      }
+      const curve = viewport?.buildOvercaptureCurve(30, curveKeyframes) ?? '';
       if (!curve) {
         throw new Error('No video duration available to build the export curve.');
       }
@@ -1028,6 +1081,10 @@ export default function App() {
       }
       if (trimRange.end !== null && trimRange.end > trimRange.start) {
         params.append('endSec', String(trimRange.end));
+      }
+      // Prepared pairs are already frame-aligned; skip the tmcd -itsoffset.
+      if (isPreparedActive(selectedClip)) {
+        params.append('skipTimecodeSync', 'true');
       }
       const res = await fetch(`${apiBaseUrl}/export-overcapture?${params.toString()}`, {
         method: 'POST',
@@ -1124,6 +1181,10 @@ export default function App() {
             height: String(resolutions.equirect.height),
             ...calibrationQueryParams(clipCalibration),
           });
+          // Same double-sync guard as the single-clip exports.
+          if (isPreparedActive(clip)) {
+            params.append('skipTimecodeSync', 'true');
+          }
           const res = await fetch(`${apiBaseUrl}/export?${params.toString()}`);
           const data = (await res.json()) as { error?: string };
           if (!res.ok || data.error) {
@@ -1180,7 +1241,9 @@ export default function App() {
     let succeeded = 0;
     let failed = 0;
     let cancelled = false;
+    let lastFailure: { clipId: string; error: string } | null = null;
     preprocessCancelRef.current = false;
+    setPreprocessFailure(null);
     try {
       for (let i = 0; i < queue.length; i += 1) {
         if (preprocessCancelRef.current) {
@@ -1226,22 +1289,32 @@ export default function App() {
             prev && prev.id === clip.id ? { ...prev, ...preparedPaths } : prev,
           );
           succeeded += 1;
-        } catch {
+        } catch (e) {
           failed += 1;
+          // Remember which clip broke and why so the modal + status bar can
+          // show the user something actionable instead of a bare count.
+          lastFailure = {
+            clipId: clip.id,
+            error: e instanceof Error ? e.message : String(e),
+          };
+          setPreprocessFailure(lastFailure);
         }
       }
     } finally {
       setPreprocessProgress(null);
       preprocessCancelRef.current = false;
+      const failureNote = lastFailure
+        ? ` Last error — ${lastFailure.clipId}: ${lastFailure.error}.`
+        : '';
       if (cancelled) {
         setStatusMessage(
-          `Preprocess cancelled: ${succeeded} enhanced, ${failed} failed.`,
+          `Preprocess cancelled: ${succeeded} enhanced, ${failed} failed.${failureNote}`,
         );
       } else {
         setStatusMessage(
           failed === 0
             ? `Preprocess complete: ${succeeded} clip${succeeded === 1 ? '' : 's'} enhanced.`
-            : `Preprocess complete: ${succeeded} enhanced, ${failed} failed.`,
+            : `Preprocess complete: ${succeeded} enhanced, ${failed} failed.${failureNote}`,
         );
       }
     }
@@ -1646,6 +1719,26 @@ export default function App() {
             </span>
           </button>
 
+          {/* Active source readout for the selected clip: whether the enhanced
+              prepared pair or the raw GPFR/GPBK masters drive the preview and
+              exports right now. */}
+          {selectedClip && (
+            <span
+              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${
+                isPreparedActive(selectedClip)
+                  ? 'bg-cyan-500/15 text-cyan-300 ring-cyan-500/40'
+                  : 'bg-zinc-700/50 text-zinc-300 ring-zinc-600/60'
+              }`}
+              title={
+                isPreparedActive(selectedClip)
+                  ? 'Preview and exports use the enhanced (prepared) pair'
+                  : 'Preview and exports use the raw GPFR/GPBK masters'
+              }
+            >
+              {isPreparedActive(selectedClip) ? 'Using Prepared' : 'Using Raw'}
+            </span>
+          )}
+
           <div className="flex-1" />
 
           {/* Proxy cache readout + clear control: compact pill showing the
@@ -1748,7 +1841,7 @@ export default function App() {
                 ref={viewportRef}
                 frontFilePath={proxyPaths?.front ?? null}
                 backFilePath={proxyPaths?.back ?? null}
-                telemetry={telemetry}
+                telemetry={effectiveTelemetry}
                 stabilize={stabilize}
                 mode={viewMode}
                 calibration={calibration}
@@ -1765,13 +1858,28 @@ export default function App() {
                 </p>
               </div>
             )}
-            {selectedClip && !proxyPaths && (
+            {selectedClip && !proxyPaths && !proxyError && (
               <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-black/60">
                 <div className="flex items-center gap-2.5 rounded-lg border border-zinc-800 bg-zinc-950/90 px-4 py-3 shadow-lg">
                   <Spinner className="h-4 w-4 text-blue-400" />
                   <span className="text-xs font-medium text-zinc-300">
                     Generating fast preview proxy…
                   </span>
+                </div>
+              </div>
+            )}
+            {selectedClip && !proxyPaths && proxyError && (
+              <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/60">
+                <div className="flex max-w-sm flex-col items-center gap-3 rounded-lg border border-red-900/60 bg-zinc-950/90 px-5 py-4 shadow-lg">
+                  <span className="text-center text-xs font-medium leading-snug text-red-300">
+                    Preview proxy failed: {proxyError}
+                  </span>
+                  <button
+                    onClick={() => setProxyAttempt((a) => a + 1)}
+                    className="rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-500"
+                  >
+                    Retry
+                  </button>
                 </div>
               </div>
             )}
@@ -1866,6 +1974,7 @@ export default function App() {
           onSelectAll={selectAllPreprocessClips}
           onSelectUnprepared={selectUnpreparedPreprocessClips}
           progress={preprocessProgress}
+          failure={preprocessFailure}
           onRun={() => void runPreprocessQueue()}
           onCancel={() => {
             preprocessCancelRef.current = true;
@@ -2425,6 +2534,7 @@ function PreprocessModal({
   onSelectAll,
   onSelectUnprepared,
   progress,
+  failure,
   onRun,
   onCancel,
 }: {
@@ -2439,6 +2549,8 @@ function PreprocessModal({
   onSelectAll: () => void;
   onSelectUnprepared: () => void;
   progress: { current: number; total: number; clipId: string } | null;
+  /** Last clip that failed in the queue (clip id + sidecar error message). */
+  failure: { clipId: string; error: string } | null;
   onRun: () => void;
   onCancel: () => void;
 }) {
@@ -2490,7 +2602,7 @@ function PreprocessModal({
             <CalibrationSectionHeading label="Enhancement Pipeline" />
             <div className="space-y-1.5">
               <PreprocessOptionRow
-                label="AI / Temporal Denoise"
+                label="Temporal/Spatial Denoise (hqdn3d)"
                 hint="hqdn3d spatial + temporal noise reduction"
                 checked={options.denoise}
                 onChange={(v) => onOptionsChange({ ...options, denoise: v })}
@@ -2631,7 +2743,15 @@ function PreprocessModal({
         </div>
 
         {/* Footer: run the queue, or live progress + Cancel while it runs */}
-        <div className="flex items-center gap-2 border-t border-zinc-800 p-4">
+        <div className="border-t border-zinc-800 p-4">
+          {failure && (
+            <div className="mb-2 rounded-lg border border-red-900/60 bg-red-950/40 px-3 py-1.5 text-[11px] leading-snug text-red-300">
+              <span className="font-mono font-semibold">{failure.clipId}</span>
+              {' — '}
+              {failure.error}
+            </div>
+          )}
+          <div className="flex items-center gap-2">
           {running ? (
             <>
               <div className="flex flex-1 items-center gap-2 rounded-lg bg-cyan-600/15 px-3 py-1.5 ring-1 ring-cyan-500/60">
@@ -2669,6 +2789,7 @@ function PreprocessModal({
               </button>
             </>
           )}
+          </div>
         </div>
       </div>
     </div>

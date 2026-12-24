@@ -27,6 +27,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.security.MessageDigest;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -51,6 +53,11 @@ public final class Main {
     // Bake rate for the OverCapture camera curve, mirroring the viewport's
     // buildOvercaptureCurve(30) so both exports agree frame for frame.
     private static final int OVERCAPTURE_CURVE_FPS = 30;
+
+    // Virtual-thread pool that drains ffmpeg pipe output: each encoder's stdout is
+    // read on its own virtual thread so neither process can block on a full pipe
+    // buffer while the other one is still running.
+    private static final ExecutorService FFMPEG_OUTPUT_EXECUTOR = Executors.newVirtualThreadPerTaskExecutor();
 
     public static void main(String[] args) throws Exception {
         // CLI test mode: --dump-gpmf /path/to/GPFR0001.MP4
@@ -113,7 +120,7 @@ public final class Main {
             byte[] hashBytes = MessageDigest.getInstance("SHA-256").digest(key.getBytes(StandardCharsets.UTF_8));
             StringBuilder hex = new StringBuilder();
             for (int i = 0; i < 6; i++) {
-                hex.append(String.format("%02x", hashBytes[i]));
+                hex.append(String.format("%02x", hashBytes[i] & 0xff));
             }
             String hash = hex.toString();
             Path dir = Path.of(System.getProperty("java.io.tmpdir"), "fusion_proxies", hash);
@@ -273,7 +280,9 @@ public final class Main {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(input.getBytes(StandardCharsets.UTF_8));
             StringBuilder hex = new StringBuilder(12);
             for (int i = 0; i < 6; i++) {
-                hex.append(String.format("%02x", digest[i]));
+                // & 0xff: bytes are signed, so without the mask a negative byte
+                // would format as 8 hex chars and break the 12-char key length.
+                hex.append(String.format("%02x", digest[i] & 0xff));
             }
             return hex.toString();
         } catch (Exception e) {
@@ -369,11 +378,35 @@ public final class Main {
         }
     }
 
+    // A finished ffmpeg process: its full (redirected) stdout log and exit code.
+    private record FfmpegResult(String log, int exitCode) {
+    }
+
+    // Reads a process's stdout to EOF and waits for it to exit. Run concurrently
+    // per encoder on FFMPEG_OUTPUT_EXECUTOR so a pipe buffer filling up can never
+    // stall one lens while the other is still encoding.
+    private static FfmpegResult drainAndWait(Process p) {
+        try {
+            String log = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            return new FfmpegResult(log, p.waitFor());
+        } catch (IOException e) {
+            return new FfmpegResult("Failed to read ffmpeg output: " + e.getMessage(), -1);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new FfmpegResult("Interrupted while waiting for ffmpeg", -1);
+        }
+    }
+
     // Builds the per-lens -vf enhancement chain: optional hqdn3d temporal/spatial
     // denoise, optional cas (Contrast Adaptive Sharpening) Topaz-style detail, then
-    // the square scale. -pix_fmt yuv420p is passed as a separate encoder option so
-    // the output is always 16-aligned (2704/2048 both are) regardless of toggles.
+    // the sensor-aspect scale. -pix_fmt yuv420p is passed as a separate encoder
+    // option so the output is always even-dimensioned (2704:2624 and 2048:1988
+    // both are) regardless of toggles.
     private static String preprocessFilterChain(boolean denoise, boolean sharpen, int resolution) {
+        // Keep the 2704:2624 fisheye circle aspect so the lens is not vertically
+        // stretched: the 2048 tier carries the same ratio with an even height
+        // (2048 * 2624 / 2704 = 1987.4 -> 1988).
+        int height = (resolution == 2704) ? 2624 : 1988;
         StringBuilder chain = new StringBuilder();
         if (denoise) {
             chain.append("hqdn3d=3.0:2.0:4.5:3.0");
@@ -383,7 +416,7 @@ public final class Main {
             chain.append("cas=0.45");
         }
         if (chain.length() > 0) chain.append(',');
-        chain.append("scale=").append(resolution).append(':').append(resolution);
+        chain.append("scale=").append(resolution).append(':').append(height);
         return chain.toString();
     }
 
@@ -410,8 +443,8 @@ public final class Main {
     // POST /preprocess
     // Body: {"front": "...", "back": "...", "denoise": true|false, "sharpen": true|false,
     //        "autoBalance": true|false, "resolution": 2704|2048}
-    // Hardware-encodes (hevc_videotoolbox) a denoised/sharpened square proxy pair for
-    // the clip into the prepared directory, time-shifting the back lens by the tmcd
+    // Hardware-encodes (hevc_videotoolbox) a denoised/sharpened sensor-aspect
+    // (2704:2624) proxy pair for the clip into the prepared directory, time-shifting the back lens by the tmcd
     // offset when it exceeds 1 ms so the pair is permanently frame-synced. The
     // outputs persist on disk; /scan then reports hasPrepared for the clip.
     // DELETE /preprocess?front=...&back=...
@@ -513,10 +546,18 @@ public final class Main {
                     prepared.back().toString()));
             Process pBack = new ProcessBuilder(backCmd).redirectErrorStream(true).start();
 
-            String frontLog = new String(pFront.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            int frontExit = pFront.waitFor();
-            String backLog = new String(pBack.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            int backExit = pBack.waitFor();
+            // Drain both lenses' pipe output concurrently (one virtual thread each)
+            // so neither encoder can block on a full pipe buffer.
+            CompletableFuture<FfmpegResult> frontFuture =
+                    CompletableFuture.supplyAsync(() -> drainAndWait(pFront), FFMPEG_OUTPUT_EXECUTOR);
+            CompletableFuture<FfmpegResult> backFuture =
+                    CompletableFuture.supplyAsync(() -> drainAndWait(pBack), FFMPEG_OUTPUT_EXECUTOR);
+            FfmpegResult frontResult = frontFuture.join();
+            FfmpegResult backResult = backFuture.join();
+            String frontLog = frontResult.log();
+            String backLog = backResult.log();
+            int frontExit = frontResult.exitCode();
+            int backExit = backResult.exitCode();
             if (frontExit != 0 || backExit != 0) {
                 // Remove partial outputs so a later /scan never reports a broken pair.
                 Files.deleteIfExists(prepared.front());
@@ -583,11 +624,18 @@ public final class Main {
             String backPath = backs.get(id).toString();
             String wavPath = findMatchingWav(backPath);
             PreparedPaths prepared = preparedPaths(frontPath, backPath);
+            boolean hasPrepared = isPrepared(prepared);
             json.append("{\"id\":\"").append(escapeJson(id)).append("\",")
                 .append("\"front\":\"").append(escapeJson(frontPath)).append("\",")
                 .append("\"back\":\"").append(escapeJson(backPath)).append("\",")
                 .append("\"hasConfig\":").append(Files.isRegularFile(clipConfigPath(frontPath, backPath)))
-                .append(",\"hasPrepared\":").append(isPrepared(prepared));
+                .append(",\"hasPrepared\":").append(hasPrepared);
+            if (hasPrepared) {
+                // The frontend loads the prepared pair directly from these paths,
+                // so they ride along whenever the pair is valid.
+                json.append(",\"preparedFront\":\"").append(escapeJson(prepared.front().toString())).append("\",")
+                    .append("\"preparedBack\":\"").append(escapeJson(prepared.back().toString())).append("\"");
+            }
             if (wavPath != null) {
                 json.append(",\"wav\":\"").append(escapeJson(wavPath)).append("\"");
             }
@@ -671,6 +719,8 @@ public final class Main {
     // Optional range trimming: startSec / endSec (seconds) trim the output via
     // fast keyframe-accurate input seeking on every input plus an output duration.
     // Optional resolution: width / height (pixels, default 3840x1920).
+    // Optional skipTimecodeSync=true: skip the tmcd -itsoffset when the sources
+    // are the already-synced prepared pair.
     private static void handleExport(HttpExchange ex) throws IOException {
         if (handleCorsPreflight(ex)) return;
         Map<String, String> params = parseQuery(ex.getRequestURI().getRawQuery());
@@ -698,7 +748,7 @@ public final class Main {
 
         String ffmpegBin = Files.exists(Path.of("/opt/homebrew/bin/ffmpeg")) ? "/opt/homebrew/bin/ffmpeg" : "ffmpeg";
         String wavPath = findMatchingWav(back);
-        String backItsoffset = backItsoffsetArg(front, back);
+        String backItsoffset = skipTimecodeSyncParam(params) ? null : backItsoffsetArg(front, back);
         List<String> cmd = new ArrayList<>();
         cmd.add(ffmpegBin);
         cmd.add("-y");
@@ -799,7 +849,8 @@ public final class Main {
     // Body: one "timeSec,yawDeg,pitchDeg,rollDeg,fovDeg[,easing]" line per virtual
     // camera keyframe; the optional easing picks the curve into the next keyframe
     // ("smoothstep" (default), "linear", or "hold"). Optional resolution: width /
-    // height (pixels, default 1920x1080).
+    // height (pixels, default 1920x1080). Optional skipTimecodeSync=true: skip
+    // the tmcd -itsoffset when exporting from the already-synced prepared pair.
     private static void handleExportOvercapture(HttpExchange ex) throws IOException {
         if (handleCorsPreflight(ex)) return;
         Map<String, String> params = parseQuery(ex.getRequestURI().getRawQuery());
@@ -835,7 +886,7 @@ public final class Main {
 
             String ffmpegBin = Files.exists(Path.of("/opt/homebrew/bin/ffmpeg")) ? "/opt/homebrew/bin/ffmpeg" : "ffmpeg";
             String wavPath = findMatchingWav(back);
-            String backItsoffset = backItsoffsetArg(front, back);
+            String backItsoffset = skipTimecodeSyncParam(params) ? null : backItsoffsetArg(front, back);
             List<String> cmd = new ArrayList<>();
             cmd.add(ffmpegBin);
             cmd.add("-y");
@@ -1048,6 +1099,13 @@ public final class Main {
             cmd.add("-i");
             cmd.add(wavPath);
         }
+    }
+
+    // True when the request carries skipTimecodeSync=true: the sources are the
+    // already-synced prepared pair (which /preprocess time-shifted), so applying
+    // -itsoffset again would shift the back lens twice.
+    private static boolean skipTimecodeSyncParam(Map<String, String> params) {
+        return "true".equalsIgnoreCase(params.get("skipTimecodeSync"));
     }
 
     // Automatic tmcd timecode sync: reads the Front/Back start-frame offset and

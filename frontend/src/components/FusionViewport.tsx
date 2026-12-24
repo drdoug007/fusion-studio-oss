@@ -278,11 +278,16 @@ export const DEFAULT_CALIBRATION: CalibrationParams = {
  *  virtual camera (e.g. to snapshot it into a keyframe) or bake the camera
  *  timeline into an export curve. */
 export interface FusionViewportHandle {
-    getCurrentCameraState(): CameraState;
+    /** The live virtual camera (manual drag/wheel state) in the same shape a
+     *  keyframe carries — the parent bakes it into an export when the keyframe
+     *  timeline is empty so the manual framing on screen is what gets encoded. */
+    getCameraState(): CameraState;
     /** Sample the combined gyro + keyframe camera path at `fps` samples per
      *  second and return a "t,yawDeg,pitchDeg,rollDeg,fovDeg" CSV for the
-     *  sidecar's /export-overcapture endpoint. */
-    buildOvercaptureCurve(fps?: number): string;
+     *  sidecar's /export-overcapture endpoint. `overrideKeyframes` bakes a
+     *  keyframe list other than the live timeline (the parent passes a single
+     *  t=0 frame of the manual camera when the timeline is empty). */
+    buildOvercaptureCurve(fps?: number, overrideKeyframes?: CameraKeyframe[]): string;
     /** Freeze the feather, force an unfeathered equirectangular render, read two
      *  256x256 crops centered on the left (u=0.25) and right (u=0.75) vertical
      *  stitch seams, and return numeric luma/vertical-shift diagnostics plus the
@@ -501,7 +506,7 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
 
 
     useImperativeHandle(ref, () => ({
-        getCurrentCameraState: (): CameraState => ({
+        getCameraState: (): CameraState => ({
             yaw: THREE.MathUtils.radToDeg(camStateRef.current.yaw),
             pitch: THREE.MathUtils.radToDeg(camStateRef.current.pitch),
             roll: THREE.MathUtils.radToDeg(camStateRef.current.roll),
@@ -510,7 +515,7 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
         // Bake the gyro-stabilized virtual camera path into a CSV
         // ("t,yawDeg,pitchDeg,rollDeg,fovDeg" per line) that the sidecar feeds to
         // ffmpeg's v360@cam sendcmd for 16:9 OverCapture export.
-        buildOvercaptureCurve: (fps = 30): string => {
+        buildOvercaptureCurve: (fps = 30, overrideKeyframes?: CameraKeyframe[]): string => {
             const duration = frontVideoRef.current?.duration ?? 0;
             if (!Number.isFinite(duration) || duration <= 0) return '';
             const step = 1 / Math.max(fps, 1);
@@ -518,8 +523,9 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
             const qKey = new THREE.Quaternion();
             const euler = new THREE.Euler();
             const lines: string[] = [];
+            const kfs = overrideKeyframes ?? keyframes;
             for (let t = 0; t <= duration; t += step) {
-                const kf = sampleKeyframes(keyframes, t);
+                const kf = sampleKeyframes(kfs, t);
                 qKey.setFromEuler(
                     euler.set(
                         THREE.MathUtils.degToRad(kf.pitch),
@@ -798,7 +804,8 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
         });
         materialRef.current = material;
 
-        const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
+        const planeGeo = new THREE.PlaneGeometry(2, 2);
+        const quad = new THREE.Mesh(planeGeo, material);
         scene.add(quad);
 
         const handleResize = () => {
@@ -870,6 +877,7 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
             backVid.pause();
             frontTex.dispose();
             backTex.dispose();
+            planeGeo.dispose();
             material.dispose();
             renderer.dispose();
             if (renderer.domElement.parentNode === container) {

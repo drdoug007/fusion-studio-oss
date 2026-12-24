@@ -189,25 +189,30 @@ public final class StitchMapGenerator {
         outUv[1] = centerY + r * Math.sin(ang) * TEX_ASPECT;
     }
 
-    // Exact match to GLSL eulerToMat3: rotY * rotX * rotZ
+    // Exact match to GLSL eulerToMat3: rotY * rotX * rotZ. GLSL mat3
+    // constructors are column-major (each triplet fills a column), so the row-major
+    // Java equivalent of the shader's matrices is the transpose of the constructor
+    // literals: rotY/rotX/rotZ below must carry the shader's signs flipped or a
+    // positive backYawDeg/backPitchDeg/backRollDeg rotates the back lens the
+    // opposite way in the export maps versus the viewport.
     private static double[][] eulerToMat3(double yaw, double pitch, double roll) {
         double cy = Math.cos(yaw), sy = Math.sin(yaw);
         double cp = Math.cos(pitch), sp = Math.sin(pitch);
         double cr = Math.cos(roll), sr = Math.sin(roll);
 
         double[][] rotY = {
-                {cy, 0.0, -sy},
+                {cy, 0.0, sy},
                 {0.0, 1.0, 0.0},
-                {sy, 0.0, cy}
+                {-sy, 0.0, cy}
         };
         double[][] rotX = {
                 {1.0, 0.0, 0.0},
-                {0.0, cp, sp},
-                {0.0, -sp, cp}
+                {0.0, cp, -sp},
+                {0.0, sp, cp}
         };
         double[][] rotZ = {
-                {cr, sr, 0.0},
-                {-sr, cr, 0.0},
+                {cr, -sr, 0.0},
+                {sr, cr, 0.0},
                 {0.0, 0.0, 1.0}
         };
         return matMul(matMul(rotY, rotX), rotZ);
