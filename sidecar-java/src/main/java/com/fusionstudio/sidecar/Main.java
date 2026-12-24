@@ -10,8 +10,8 @@ import com.fusionstudio.sidecar.render.StitchMapGenerator;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
-import java.awt.image.BufferedImage;
-import javax.imageio.ImageIO;
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
@@ -36,6 +36,8 @@ import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
+import java.util.zip.CRC32;
+import java.util.zip.Deflater;
 
 public final class Main {
 
@@ -134,9 +136,7 @@ public final class Main {
                 Path png = output.resolveSibling(isBack ? "back.png" : "front.png");
                 Path pending = output.resolveSibling("rendering.mp4");
                 try {
-                    if (!ImageIO.write(renderTestPattern(isBack), "png", png.toFile())) {
-                        throw new IOException("PNG writer unavailable");
-                    }
+                    writeRgbPng(png, 676, 656, renderTestPattern(isBack));
                     Process process = new ProcessBuilder("/opt/homebrew/bin/ffmpeg", "-y",
                             "-loop", "1", "-framerate", "30000/1001", "-i", png.toString(),
                             "-t", "5", "-vf", "scale=2704:2624:flags=lanczos,setsar=1",
@@ -160,12 +160,13 @@ public final class Main {
 
     // Invert the viewport's equidistant lens mapping to sample one shared world
     // pattern. PNG rows run downward; the back lens rotates 180 degrees about Y.
-    private static BufferedImage renderTestPattern(boolean back) {
+    private static byte[] renderTestPattern(boolean back) {
         int width = 676;
         int height = 656;
         double aspect = 2704.0 / 2624.0;
         double halfFov = Math.toRadians(195.0) * 0.5;
-        BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+        int stride = 1 + width * 3;
+        byte[] rgbRows = new byte[height * stride]; // Each row starts with PNG filter 0.
         for (int y = 0; y < height; y++) {
             for (int x = 0; x < width; x++) {
                 double dx = (x + 0.5) / width - 0.5;
@@ -187,10 +188,55 @@ public final class Main {
                     int b = (int) Math.round((rgb & 255) * 0.82 * 0.90);
                     rgb = (r << 16) | (g << 8) | b;
                 }
-                image.setRGB(x, y, rgb);
+                int offset = y * stride + 1 + x * 3;
+                rgbRows[offset] = (byte) (rgb >> 16);
+                rgbRows[offset + 1] = (byte) (rgb >> 8);
+                rgbRows[offset + 2] = (byte) rgb;
             }
         }
-        return image;
+        return rgbRows;
+    }
+
+    private static void writeRgbPng(Path out, int width, int height, byte[] rgbRows) throws IOException {
+        if (width <= 0 || height <= 0 || (1L + width * 3L) * height != rgbRows.length) {
+            throw new IllegalArgumentException("Invalid PNG dimensions or RGB row length");
+        }
+        ByteArrayOutputStream compressed = new ByteArrayOutputStream();
+        Deflater deflater = new Deflater(); // PNG requires a zlib-wrapped DEFLATE stream.
+        try {
+            deflater.setInput(rgbRows);
+            deflater.finish();
+            byte[] buffer = new byte[8192];
+            while (!deflater.finished()) {
+                int count = deflater.deflate(buffer);
+                compressed.write(buffer, 0, count);
+            }
+        } finally {
+            deflater.end();
+        }
+        ByteArrayOutputStream header = new ByteArrayOutputStream(13);
+        try (DataOutputStream ihdr = new DataOutputStream(header)) {
+            ihdr.writeInt(width);
+            ihdr.writeInt(height);
+            ihdr.write(new byte[]{8, 2, 0, 0, 0}); // RGB8, DEFLATE, adaptive filters, no interlace.
+        }
+        try (DataOutputStream png = new DataOutputStream(Files.newOutputStream(out))) {
+            png.write(new byte[]{(byte) 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a});
+            writePngChunk(png, "IHDR", header.toByteArray());
+            writePngChunk(png, "IDAT", compressed.toByteArray());
+            writePngChunk(png, "IEND", new byte[0]);
+        }
+    }
+
+    private static void writePngChunk(DataOutputStream out, String type, byte[] data) throws IOException {
+        byte[] typeBytes = type.getBytes(StandardCharsets.US_ASCII);
+        CRC32 crc = new CRC32();
+        crc.update(typeBytes);
+        crc.update(data);
+        out.writeInt(data.length);
+        out.write(typeBytes);
+        out.write(data);
+        out.writeInt((int) crc.getValue());
     }
 
     private static int testPatternColor(double longitude, double latitude) {
