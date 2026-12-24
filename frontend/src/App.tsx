@@ -394,6 +394,12 @@ export default function App() {
   // cached 1024×1024 preview proxies (${TMPDIR}/fusion_proxies) ---
   const [proxyCache, setProxyCache] = useState<{ bytes: number; files: number } | null>(null);
   const [clearingProxyCache, setClearingProxyCache] = useState(false);
+  // --- Prepared cache readout: total disk usage of the sidecar's prepared
+  // (enhanced) clip pairs under <folder>/.fusionstudio/prepared ---
+  const [preparedCache, setPreparedCache] = useState<{ bytes: number; files: number } | null>(
+    null,
+  );
+  const [clearingPreparedCache, setClearingPreparedCache] = useState(false);
 
   // --- OverCapture keyframe timeline (per selected clip; reset when switching clips) ---
   const [keyframes, setKeyframes] = useState<CameraKeyframe[]>([]);
@@ -814,6 +820,68 @@ export default function App() {
     }
   };
 
+  // --- Prepared cache readout: fetch the sidecar's prepared-pair disk usage
+  // for the current footage folder. Refreshed when the Enhance Footage modal
+  // opens and after each preprocess queue run. ---
+  const refreshPreparedCache = useCallback(() => {
+    if (!apiBaseUrl || !folderPath) return;
+    fetch(`${apiBaseUrl}/preprocess-cache?dir=${encodeURIComponent(folderPath)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { bytes?: number; files?: number } | null) => {
+        if (data && typeof data.bytes === 'number' && typeof data.files === 'number') {
+          setPreparedCache({ bytes: data.bytes, files: data.files });
+        }
+      })
+      .catch(() => {
+        // Sidecar hiccup: leave the last known readout in place.
+      });
+  }, [apiBaseUrl, folderPath]);
+
+  useEffect(() => {
+    if (showPreprocessModal) refreshPreparedCache();
+  }, [showPreprocessModal, refreshPreparedCache]);
+
+  // --- Delete every prepared (enhanced) pair from disk via the sidecar, then
+  // drop the prepared paths from every clip so previews/exports fall back to
+  // the raw GPFR/GPBK masters. ---
+  const clearPreparedCache = async () => {
+    if (!apiBaseUrl || !folderPath || clearingPreparedCache) return;
+    setClearingPreparedCache(true);
+    try {
+      const res = await fetch(
+        `${apiBaseUrl}/preprocess-cache?dir=${encodeURIComponent(folderPath)}`,
+        { method: 'DELETE' },
+      );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      setPreparedCache({ bytes: 0, files: 0 });
+      setClips((prev) =>
+        prev.map((c) => ({
+          ...c,
+          hasPrepared: false,
+          preparedFront: undefined,
+          preparedBack: undefined,
+        })),
+      );
+      setSelectedClip((prev) =>
+        prev
+          ? {
+              ...prev,
+              hasPrepared: false,
+              preparedFront: undefined,
+              preparedBack: undefined,
+            }
+          : prev,
+      );
+      setStatusMessage('Prepared footage cache cleared.');
+    } catch (e) {
+      setStatusMessage(
+        `Prepared cache clear failed: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    } finally {
+      setClearingPreparedCache(false);
+    }
+  };
+
   // --- Per-clip preset auto-load: fetch the selected clip's saved preset when
   // it is selected and restore its calibration, OverCapture keyframes, and
   // trim range (each falling back to its default when absent). Anything else
@@ -1017,6 +1085,7 @@ export default function App() {
         out,
         width: String(resolutions.equirect.width),
         height: String(resolutions.equirect.height),
+        stabilize: String(stabilize),
         ...calibrationQueryParams(calibration),
       });
       // Forward the in/out trim range only when it actually narrows the clip.
@@ -1185,6 +1254,7 @@ export default function App() {
             out: `${outDir}/${clip.id}_360.mp4`,
             width: String(resolutions.equirect.width),
             height: String(resolutions.equirect.height),
+            stabilize: String(stabilize),
             ...calibrationQueryParams(clipCalibration),
           });
           // Same double-sync guard as the single-clip exports.
@@ -1309,6 +1379,9 @@ export default function App() {
     } finally {
       setPreprocessProgress(null);
       preprocessCancelRef.current = false;
+      // The queue may have created or failed to create prepared pairs: refresh
+      // the disk-usage readout shown in the modal.
+      refreshPreparedCache();
       const failureNote = lastFailure
         ? ` Last error — ${lastFailure.clipId}: ${lastFailure.error}.`
         : '';
@@ -1984,6 +2057,9 @@ export default function App() {
           onSelectUnprepared={selectUnpreparedPreprocessClips}
           progress={preprocessProgress}
           failure={preprocessFailure}
+          preparedCache={preparedCache}
+          clearingPreparedCache={clearingPreparedCache}
+          onClearPreparedCache={() => void clearPreparedCache()}
           onRun={() => void runPreprocessQueue()}
           onCancel={() => {
             preprocessCancelRef.current = true;
@@ -2544,6 +2620,9 @@ function PreprocessModal({
   onSelectUnprepared,
   progress,
   failure,
+  preparedCache,
+  clearingPreparedCache,
+  onClearPreparedCache,
   onRun,
   onCancel,
 }: {
@@ -2560,6 +2639,11 @@ function PreprocessModal({
   progress: { current: number; total: number; clipId: string } | null;
   /** Last clip that failed in the queue (clip id + sidecar error message). */
   failure: { clipId: string; error: string } | null;
+  /** Disk usage of the sidecar's prepared-pair cache (null until first fetch). */
+  preparedCache: { bytes: number; files: number } | null;
+  /** True while the "Clear Prepared" DELETE request is in flight. */
+  clearingPreparedCache: boolean;
+  onClearPreparedCache: () => void;
   onRun: () => void;
   onCancel: () => void;
 }) {
@@ -2605,6 +2689,29 @@ function PreprocessModal({
             onChange={onUsePreparedSourcesChange}
             disabled={running}
           />
+
+          {/* Prepared cache disk usage + clear control */}
+          <div className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900/60 px-3 py-2">
+            <div>
+              <p className="text-xs font-semibold text-zinc-200">Prepared Cache</p>
+              <p className="text-[11px] text-zinc-500">
+                {preparedCache
+                  ? `${formatBytesMB(preparedCache.bytes)} across ${preparedCache.files} file${
+                      preparedCache.files === 1 ? '' : 's'
+                    }`
+                  : 'Measuring…'}
+              </p>
+            </div>
+            <button
+              onClick={onClearPreparedCache}
+              disabled={
+                clearingPreparedCache || running || (preparedCache?.bytes ?? 0) === 0
+              }
+              className="rounded bg-zinc-700 px-2 py-0.5 text-[11px] font-semibold text-zinc-300 transition-colors hover:bg-red-600/20 hover:text-red-300 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {clearingPreparedCache ? 'Clearing…' : 'Clear Prepared'}
+            </button>
+          </div>
 
           {/* Enhancement options */}
           <section>

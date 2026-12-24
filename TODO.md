@@ -28,5 +28,5 @@
 ## In Progress / Next Up
 
 - [X] **Preprocess & Topaz-Style Video Enhancement Pipeline:** Preprocess / Enhance Footage screen with `hqdn3d` temporal denoise, CAS detail sharpening, auto lens exposure/color match, 2704×2704 master / 2048×2048 fast targets, a sequential per-clip queue (live progress + cancel), and automatic use of the prepared pair for preview proxies and exports with **Prepared** badges in the sidebar.
-- [ ] **Auto Exposure/Color Equalization in Preprocess (`autoBalance`):** Compute per-clip median front-vs-back luma and white-balance gains during `POST /preprocess` and bake `colorchannelmixer` equalization directly into the prepared intermediate files.
+- [X] **Auto Exposure/Color Equalization in Preprocess (`autoBalance`):** Compute per-clip median front-vs-back luma and white-balance gains during `POST /preprocess` and bake `colorchannelmixer` equalization directly into the prepared intermediate files.
 - [ ] **Draggable Keyframe Markers & Roll/Horizon Lock Toggle:** Allow dragging `◆` markers along the OverCapture keyframe lane to retime camera moves and toggling horizon lock per keyframe.

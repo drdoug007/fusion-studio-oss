@@ -17,6 +17,7 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -88,6 +89,7 @@ public final class Main {
         server.createContext("/proxy-cache", Main::handleProxyCache);
         server.createContext("/clip-config", Main::handleClipConfig);
         server.createContext("/preprocess", Main::handlePreprocess);
+        server.createContext("/preprocess-cache", Main::handlePreprocessCache);
         server.createContext("/save-diagnostics", Main::handleSaveDiagnostics);
 
         server.start();
@@ -420,6 +422,114 @@ public final class Main {
         return chain.toString();
     }
 
+    // Frame size (px) of the raw rgb24 frames autoBalance measures from each lens.
+    private static final int BALANCE_FRAME_PX = 256;
+
+    // Median R, G, B, and Rec. 601 luma of one measured mid-clip frame over the
+    // well-exposed pixels inside the fisheye circle.
+    private record LensStats(double medR, double medG, double medB, double medLuma) {
+    }
+
+    // The per-lens colorchannelmixer stages produced by autoBalance: front and
+    // back are moved symmetrically toward the common midpoint (1/sqrt(ratio) and
+    // sqrt(ratio) per channel) so neither lens is pushed past the safe clamp.
+    private record BalanceGains(String frontFilter, String backFilter) {
+    }
+
+    // autoBalance gains are clamped to [0.78, 1.28]: enough to correct a visibly
+    // mismatched lens pair, small enough to never crush or wash out a healthy one.
+    private static double clampBalanceGain(double gain) {
+        return Math.max(0.78, Math.min(1.28, gain));
+    }
+
+    // Meet-in-the-middle split of a front/back median ratio: {frontGain,
+    // backGain} = {1/sqrt(ratio), sqrt(ratio)}, each clamped, so both lenses are
+    // pulled equally toward the shared midpoint.
+    private static double[] meetInTheMiddleGains(double frontMedian, double backMedian) {
+        double ratio = frontMedian / Math.max(backMedian, 1.0);
+        return new double[]{clampBalanceGain(1.0 / Math.sqrt(ratio)), clampBalanceGain(Math.sqrt(ratio))};
+    }
+
+    // Pulls one 256x256 rgb24 frame at t=2s out of the clip as raw bytes on
+    // stdout — the same mid-clip frame the autoBalance medians are measured from.
+    private static byte[] extractBalanceFrame(String ffmpegBin, String input) throws IOException {
+        Process p = new ProcessBuilder(
+                ffmpegBin, "-y", "-ss", "2", "-i", input,
+                "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "256x256", "-frames:v", "1", "-"
+        ).redirectErrorStream(false).start();
+        byte[] frame = p.getInputStream().readAllBytes();
+        int exit;
+        try {
+            exit = p.waitFor();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Interrupted while extracting balance frame from " + input, e);
+        }
+        p.getErrorStream().readAllBytes(); // drain stderr before the process closes
+        if (exit != 0 || frame.length < BALANCE_FRAME_PX * BALANCE_FRAME_PX * 3) {
+            throw new IOException("Could not extract a balance frame from " + input + " (exit " + exit + ")");
+        }
+        return frame;
+    }
+
+    // Median R, G, B, and Rec. 601 luma over the non-glare pixels (18 < luma <
+    // 185, the same mask the viewport's seam metrics use) inside the fisheye
+    // circle (normalized radius < 0.44), so the vignette ring and blown-out
+    // glare never skew the balance measurement.
+    private static LensStats lensStatsFromFrame(byte[] rgb) {
+        int n = BALANCE_FRAME_PX;
+        int half = n / 2;
+        List<Double> r = new ArrayList<>();
+        List<Double> g = new ArrayList<>();
+        List<Double> b = new ArrayList<>();
+        List<Double> l = new ArrayList<>();
+        for (int y = 0; y < n; y++) {
+            for (int x = 0; x < n; x++) {
+                double dx = x - (half - 0.5);
+                double dy = y - (half - 0.5);
+                if (Math.sqrt(dx * dx + dy * dy) >= 0.44 * half) continue; // outside the fisheye circle
+                int idx = (y * n + x) * 3;
+                int rv = rgb[idx] & 0xff;
+                int gv = rgb[idx + 1] & 0xff;
+                int bv = rgb[idx + 2] & 0xff;
+                double luma = 0.299 * rv + 0.587 * gv + 0.114 * bv; // Rec. 601, matching the viewport
+                if (!(luma > 18 && luma < 185)) continue; // black vignette / blown-out glare
+                r.add((double) rv);
+                g.add((double) gv);
+                b.add((double) bv);
+                l.add(luma);
+            }
+        }
+        return new LensStats(median(r), median(g), median(b), median(l));
+    }
+
+    // 50th percentile, mirroring the viewport's median(): robust to flare pixels.
+    private static double median(List<Double> values) {
+        if (values.isEmpty()) return 0.0;
+        List<Double> sorted = new ArrayList<>(values);
+        sorted.sort(Comparator.naturalOrder());
+        int mid = sorted.size() >> 1;
+        return sorted.size() % 2 == 1 ? sorted.get(mid) : (sorted.get(mid - 1) + sorted.get(mid)) * 0.5;
+    }
+
+    // Measures both lenses with one mid-clip frame each and returns the symmetric
+    // colorchannelmixer gains ({front, back} per channel), or null when either
+    // frame carries no well-exposed pixels (the caller keeps the unbalanced
+    // chain in that case).
+    private static BalanceGains computeAutoBalance(String ffmpegBin, String front, String back) throws IOException {
+        LensStats f = lensStatsFromFrame(extractBalanceFrame(ffmpegBin, front));
+        LensStats b = lensStatsFromFrame(extractBalanceFrame(ffmpegBin, back));
+        if (f.medLuma() <= 0.0 || b.medLuma() <= 0.0) {
+            return null;
+        }
+        double[] fg = meetInTheMiddleGains(f.medR(), b.medR()); // {front, back}
+        double[] gg = meetInTheMiddleGains(f.medG(), b.medG());
+        double[] bg = meetInTheMiddleGains(f.medB(), b.medB());
+        return new BalanceGains(
+                String.format(Locale.ROOT, "colorchannelmixer=rr=%.3f:gg=%.3f:bb=%.3f", fg[0], gg[0], bg[0]),
+                String.format(Locale.ROOT, "colorchannelmixer=rr=%.3f:gg=%.3f:bb=%.3f", fg[1], gg[1], bg[1]));
+    }
+
     // Reads a boolean field from the payload (false when absent or non-boolean).
     private static boolean booleanField(Map<String, Object> payload, String key) {
         return payload.get(key) instanceof Boolean b && b;
@@ -438,6 +548,66 @@ public final class Main {
             }
         }
         return null;
+    }
+
+    // GET /preprocess-cache?dir=/path/to/footage
+    // Reports the disk footprint of generated prepared pairs: total bytes and
+    // regular-file count across <dir>/.fusionstudio/prepared and the
+    // ~/.config/fusionstudio/prepared fallback (0/0 when neither exists).
+    // DELETE /preprocess-cache?dir=/path/to/footage
+    // Deletes every prepared file in both locations and reports the now-empty
+    // state.
+    private static void handlePreprocessCache(HttpExchange ex) throws IOException {
+        if (handleCorsPreflight(ex)) return;
+        Map<String, String> params = parseQuery(ex.getRequestURI().getRawQuery());
+        String dirStr = params.get("dir");
+        if (dirStr == null || dirStr.isBlank()) {
+            sendJson(ex, 400, "{\"error\":\"Missing 'dir' query parameter\"}");
+            return;
+        }
+        String method = ex.getRequestMethod().toUpperCase(Locale.ROOT);
+        if (!"GET".equals(method) && !"DELETE".equals(method)) {
+            sendJson(ex, 405, "{\"error\":\"Method not allowed\"}");
+            return;
+        }
+        try {
+            Path local = Path.of(dirStr).toAbsolutePath().resolve(".fusionstudio").resolve("prepared");
+            Path global = Path.of(System.getProperty("user.home"), ".config", "fusionstudio", "prepared");
+            if ("GET".equals(method)) {
+                long bytes = 0;
+                int files = 0;
+                for (Path root : List.of(local, global)) {
+                    if (Files.isDirectory(root)) {
+                        try (Stream<Path> walk = Files.walk(root)) {
+                            for (Path p : walk.filter(Files::isRegularFile).toList()) {
+                                bytes += Files.size(p);
+                                files++;
+                            }
+                        }
+                    }
+                }
+                sendJson(ex, 200, "{\"bytes\":" + bytes + ",\"files\":" + files + "}");
+            } else {
+                for (Path root : List.of(local, global)) {
+                    if (Files.isDirectory(root)) {
+                        // Deepest paths first so files are removed before their parents.
+                        try (Stream<Path> walk = Files.walk(root)) {
+                            walk.sorted(Comparator.reverseOrder()).forEach(p -> {
+                                try {
+                                    Files.delete(p);
+                                } catch (IOException ignored) {
+                                    // best-effort: skip anything we cannot delete
+                                }
+                            });
+                        }
+                        Files.createDirectories(root);
+                    }
+                }
+                sendJson(ex, 200, "{\"bytes\":0,\"files\":0}");
+            }
+        } catch (Exception e) {
+            sendJson(ex, 500, "{\"error\":\"" + escapeJson(e.getMessage()) + "\"}");
+        }
     }
 
     // POST /preprocess
@@ -500,10 +670,7 @@ public final class Main {
         }
         boolean denoise = booleanField(payload, "denoise");
         boolean sharpen = booleanField(payload, "sharpen");
-        // autoBalance is part of the request contract (the frontend toggle rides
-        // along with every call); the enhancement chain currently applies the fixed
-        // denoise/sharpen/scale stages, so the flag is accepted but does not alter
-        // the ffmpeg graph yet.
+        boolean autoBalance = booleanField(payload, "autoBalance");
         int resolution = 2704;
         Object resValue = payload.get("resolution");
         if (resValue != null) {
@@ -527,11 +694,31 @@ public final class Main {
             String ffmpegBin = Files.exists(Path.of("/opt/homebrew/bin/ffmpeg")) ? "/opt/homebrew/bin/ffmpeg" : "ffmpeg";
             String chain = preprocessFilterChain(denoise, sharpen, resolution);
 
+            // autoBalance: measure one mid-clip frame from each lens and fold a
+            // symmetric meet-in-the-middle exposure/white-balance match into the
+            // per-lens filter chain, so the prepared pair is color-matched on
+            // disk (the same sqrt(ratio) split the viewport recommends).
+            String frontChain = chain;
+            String backChain = chain;
+            if (autoBalance) {
+                try {
+                    BalanceGains balance = computeAutoBalance(ffmpegBin, front, back);
+                    if (balance != null) {
+                        frontChain = balance.frontFilter() + "," + chain;
+                        backChain = balance.backFilter() + "," + chain;
+                    }
+                } catch (Exception ignored) {
+                    // Best-effort: when a frame cannot be measured (clip shorter
+                    // than the seek point, decode failure) the pair is still
+                    // prepared without the match rather than failing the encode.
+                }
+            }
+
             // Encode both lenses concurrently (mirrors /proxy): two VideoToolbox
             // sessions run in parallel since they write to different outputs.
             Process pFront = new ProcessBuilder(
                     ffmpegBin, "-y", "-i", front,
-                    "-vf", chain, "-pix_fmt", "yuv420p",
+                    "-vf", frontChain, "-pix_fmt", "yuv420p",
                     "-c:v", "hevc_videotoolbox", "-b:v", "45M", "-tag:v", "hvc1", "-an",
                     prepared.front().toString()
             ).redirectErrorStream(true).start();
@@ -541,7 +728,7 @@ public final class Main {
                 backCmd.add(String.format(Locale.ROOT, "%.4f", backOffsetSec));
             }
             backCmd.addAll(List.of("-i", back,
-                    "-vf", chain, "-pix_fmt", "yuv420p",
+                    "-vf", backChain, "-pix_fmt", "yuv420p",
                     "-c:v", "hevc_videotoolbox", "-b:v", "45M", "-tag:v", "hvc1", "-an",
                     prepared.back().toString()));
             Process pBack = new ProcessBuilder(backCmd).redirectErrorStream(true).start();
@@ -721,6 +908,9 @@ public final class Main {
     // Optional resolution: width / height (pixels, default 3840x1920).
     // Optional skipTimecodeSync=true: skip the tmcd -itsoffset when the sources
     // are the already-synced prepared pair.
+    // Optional stabilize=true: bake the Madgwick gyro orientation into a 30 fps
+    // v360 reset_rot sendcmd script so the exported equirect is horizon-leveled
+    // exactly like the live viewport.
     private static void handleExport(HttpExchange ex) throws IOException {
         if (handleCorsPreflight(ex)) return;
         Map<String, String> params = parseQuery(ex.getRequestURI().getRawQuery());
@@ -742,106 +932,153 @@ public final class Main {
             return;
         }
 
-        String bitrate = Math.max(20, Math.round((width * (long) height) / 122880.0)) + "M";
-        var cal = parseCalibration(params);
-        var maps = StitchMapGenerator.generateOrGetCached(width, height, cal);
+        boolean stabilize = "true".equalsIgnoreCase(params.get("stabilize"));
+        // ffmpeg encodes to a .tmp.mp4 sibling first; the finished file is moved
+        // atomically onto the requested output only after a clean exit, so a
+        // failed encode never leaves a truncated file at the final path.
+        Path outPath = Path.of(out);
+        Path tmpOutPath = tmpSibling(outPath);
 
-        String ffmpegBin = Files.exists(Path.of("/opt/homebrew/bin/ffmpeg")) ? "/opt/homebrew/bin/ffmpeg" : "ffmpeg";
-        String wavPath = findMatchingWav(back);
-        String backItsoffset = skipTimecodeSyncParam(params) ? null : backItsoffsetArg(front, back);
-        List<String> cmd = new ArrayList<>();
-        cmd.add(ffmpegBin);
-        cmd.add("-y");
-        // Inputs 0 and 1: front and back MP4 (with optional -ss seeking)
-        addSeekAndInputs(cmd, startSec, front, back, null, backItsoffset);
-        // Inputs 2..6: precomputed stitch remap & feather PGMs
-        cmd.add("-i"); cmd.add(maps.frontX().toString());
-        cmd.add("-i"); cmd.add(maps.frontY().toString());
-        cmd.add("-i"); cmd.add(maps.backX().toString());
-        cmd.add("-i"); cmd.add(maps.backY().toString());
-        cmd.add("-i"); cmd.add(maps.alpha().toString());
-        // Inputs 7..8 (optional): radial edge-lift gain PGMs, pushing the
-        // ambisonic WAV to input 9 when the lift is active.
-        int wavInput = 7;
-        if (cal.edgeLift() > 0.0) {
-            cmd.add("-i"); cmd.add(maps.frontLift().toString());
-            cmd.add("-i"); cmd.add(maps.backLift().toString());
-            wavInput = 9;
-        }
-        // Input wavInput (optional): 4-channel ambisonic WAV
-        if (wavPath != null) {
-            if (startSec != null && !startSec.isBlank()) {
-                cmd.add("-ss");
-                cmd.add(startSec);
-            }
-            cmd.add("-i");
-            cmd.add(wavPath);
-        }
-        cmd.add("-filter_complex");
-        cmd.add(stitchFilterChain(cal, cal.edgeLift() > 0.0) + "[v]");
-
-
-
-        cmd.add("-map");
-        cmd.add("[v]");
-        if (wavPath != null) {
-            cmd.add("-map");
-            cmd.add(wavInput + ":a");
-        } else {
-            cmd.add("-map");
-            cmd.add("0:a?");
-        }
-
-        cmd.add("-c:v");
-        cmd.add("hevc_videotoolbox");
-        cmd.add("-b:v");
-        cmd.add(bitrate);
-        cmd.add("-tag:v");
-        cmd.add("hvc1");
-        if (wavPath != null) {
-            // GoPro Fusion ambisonic mics record 4 low-level channels; decoding
-            // them as a plain stereo track yields quiet audio. Fold the ambisonic
-            // channels into a full-volume stereo mix and normalize loudness so the
-            // clip plays at full volume in YouTube/VLC.
-            cmd.add("-af");
-            cmd.add("pan=stereo|FL=c0+0.5*c1|FR=c0-0.5*c1,loudnorm=I=-14:TP=-1.0:LRA=11");
-        }
-        cmd.add("-c:a");
-        cmd.add("aac");
-        cmd.add("-b:a");
-        cmd.add(wavPath != null ? "384k" : "320k");
-        appendTrimDuration(cmd, startSec, endSec);
-        // -strict unofficial is required for FFmpeg to actually write the
-        // sv3d/st3d spherical boxes into the MP4 container; without it the
-        // 360 metadata is silently skipped.
-        cmd.add("-strict");
-        cmd.add("unofficial");
-        // 360-degree metadata so players (YouTube, VLC) treat the output as
-        // spherical equirectangular video rather than a flat frame.
-        cmd.add("-metadata:s:v:0");
-        cmd.add("spherical=1");
-        cmd.add("-metadata:s:v:0");
-        cmd.add("projection=equirectangular");
-        cmd.add("-metadata:s:v:0");
-        cmd.add("stereo_mode=mono");
-        cmd.add("-brand");
-        cmd.add("qt");
-        cmd.add(out);
-
+        Path stabFile = null;
         try {
+            // Validate the trim range before anything else parses it, so a
+            // malformed startSec/endSec is a clean 400 instead of an uncaught
+            // NumberFormatException.
+            TrimRange range = parseTrimRange(startSec, endSec);
+
+            if (stabilize) {
+                TelemetryData telemetry;
+                try {
+                    telemetry = new GpmfExtractor().extract(Path.of(front));
+                } catch (IllegalArgumentException e) {
+                    throw new IOException("Stabilization requested but no GPMF telemetry track was found in the front clip");
+                }
+                List<OrientationSample> orientations = new MadgwickAHRS(0.05f).computeOrientations(telemetry);
+                if (orientations.isEmpty()) {
+                    throw new IOException("Stabilization requested but no gyro samples were found in the front clip");
+                }
+                stabFile = Files.createTempFile("fusion_stab_", ".txt");
+                Files.writeString(stabFile, buildStabilizeScript(orientations, range.startSec(), range.endSec()));
+            }
+
+            String bitrate = Math.max(20, Math.round((width * (long) height) / 122880.0)) + "M";
+            var cal = parseCalibration(params);
+            var maps = StitchMapGenerator.generateOrGetCached(width, height, cal);
+
+            String ffmpegBin = Files.exists(Path.of("/opt/homebrew/bin/ffmpeg")) ? "/opt/homebrew/bin/ffmpeg" : "ffmpeg";
+            String wavPath = findMatchingWav(back);
+            String backItsoffset = skipTimecodeSyncParam(params) ? null : backItsoffsetArg(front, back);
+            List<String> cmd = new ArrayList<>();
+            cmd.add(ffmpegBin);
+            cmd.add("-y");
+            // Inputs 0 and 1: front and back MP4 (with optional -ss seeking)
+            addSeekAndInputs(cmd, startSec, front, back, null, backItsoffset);
+            // Inputs 2..6: precomputed stitch remap & feather PGMs
+            cmd.add("-i"); cmd.add(maps.frontX().toString());
+            cmd.add("-i"); cmd.add(maps.frontY().toString());
+            cmd.add("-i"); cmd.add(maps.backX().toString());
+            cmd.add("-i"); cmd.add(maps.backY().toString());
+            cmd.add("-i"); cmd.add(maps.alpha().toString());
+            // Inputs 7..8 (optional): radial edge-lift gain PGMs, pushing the
+            // ambisonic WAV to input 9 when the lift is active.
+            int wavInput = 7;
+            if (cal.edgeLift() > 0.0) {
+                cmd.add("-i"); cmd.add(maps.frontLift().toString());
+                cmd.add("-i"); cmd.add(maps.backLift().toString());
+                wavInput = 9;
+            }
+            // Input wavInput (optional): 4-channel ambisonic WAV
+            if (wavPath != null) {
+                if (startSec != null && !startSec.isBlank()) {
+                    cmd.add("-ss");
+                    cmd.add(startSec);
+                }
+                cmd.add("-i");
+                cmd.add(wavPath);
+            }
+            // When stabilizing, the stitched equirect is re-projected through
+            // v360 with the sendcmd-driven reset rotation (the same correction
+            // the live viewport applies via uGyroQuat), which re-levels the
+            // horizon frame by frame.
+            String stabTail = stabilize
+                    ? ",format=gbrp,v360=equirect:equirect:interp=lanczos:reset_rot=1@stab,sendcmd=f=" + stabFile + "[v]"
+                    : "[v]";
+            cmd.add("-filter_complex");
+            cmd.add(stitchFilterChain(cal, cal.edgeLift() > 0.0) + stabTail);
+
+            cmd.add("-map");
+            cmd.add("[v]");
+            if (wavPath != null) {
+                cmd.add("-map");
+                cmd.add(wavInput + ":a");
+            } else {
+                cmd.add("-map");
+                cmd.add("0:a?");
+            }
+
+            cmd.add("-c:v");
+            cmd.add("hevc_videotoolbox");
+            cmd.add("-b:v");
+            cmd.add(bitrate);
+            cmd.add("-tag:v");
+            cmd.add("hvc1");
+            if (wavPath != null) {
+                // GoPro Fusion ambisonic mics record 4 low-level channels; decoding
+                // them as a plain stereo track yields quiet audio. Fold the ambisonic
+                // channels into a full-volume stereo mix and normalize loudness so the
+                // clip plays at full volume in YouTube/VLC.
+                cmd.add("-af");
+                cmd.add("pan=stereo|FL=c0+0.5*c1|FR=c0-0.5*c1,loudnorm=I=-14:TP=-1.0:LRA=11");
+            }
+            cmd.add("-c:a");
+            cmd.add("aac");
+            cmd.add("-b:a");
+            cmd.add(wavPath != null ? "384k" : "320k");
+            appendTrimDuration(cmd, startSec, endSec);
+            // -strict unofficial is required for FFmpeg to actually write the
+            // sv3d/st3d spherical boxes into the MP4 container; without it the
+            // 360 metadata is silently skipped.
+            cmd.add("-strict");
+            cmd.add("unofficial");
+            // 360-degree metadata so players (YouTube, VLC) treat the output as
+            // spherical equirectangular video rather than a flat frame.
+            cmd.add("-metadata:s:v:0");
+            cmd.add("spherical=1");
+            cmd.add("-metadata:s:v:0");
+            cmd.add("projection=equirectangular");
+            cmd.add("-metadata:s:v:0");
+            cmd.add("stereo_mode=mono");
+            cmd.add("-brand");
+            cmd.add("qt");
+            cmd.add(tmpOutPath.toString());
+
             Process proc = new ProcessBuilder(cmd).redirectErrorStream(true).start();
             String log = new String(proc.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
             int exit = proc.waitFor();
             if (exit == 0) {
                 // Embed the GSpherical XML descriptor so VLC/YouTube treat the
-                // output as 360-degree spherical video.
-                injectSv3dBox(Path.of(out));
+                // output as 360-degree spherical video, then atomically publish
+                // the finished file onto the requested output path.
+                injectSv3dBox(tmpOutPath);
+                Files.move(tmpOutPath, outPath, StandardCopyOption.REPLACE_EXISTING);
                 sendJson(ex, 200, "{\"status\":\"completed\",\"output\":\"" + escapeJson(out) + "\"}");
             } else {
+                Files.deleteIfExists(tmpOutPath);
                 sendJson(ex, 500, "{\"error\":\"FFmpeg exited with code " + exit + "\",\"log\":\"" + escapeJson(log) + "\"}");
             }
+        } catch (IllegalArgumentException e) {
+            // malformed startSec/endSec (or other client input) -> HTTP 400
+            sendJson(ex, 400, "{\"error\":\"" + escapeJson(e.getMessage()) + "\"}");
         } catch (Exception e) {
             sendJson(ex, 500, "{\"error\":\"" + escapeJson(e.getMessage()) + "\"}");
+        } finally {
+            if (stabFile != null) {
+                try {
+                    Files.deleteIfExists(stabFile);
+                } catch (IOException ignored) {
+                    // best-effort cleanup
+                }
+            }
         }
     }
 
@@ -859,7 +1096,6 @@ public final class Main {
         String out = params.get("out");
         String startSec = params.get("startSec");
         String endSec = params.get("endSec");
-        double startOffset = (startSec != null && !startSec.isBlank()) ? Double.parseDouble(startSec) : 0.0;
 
         if (front == null || back == null || out == null) {
             sendJson(ex, 400, "{\"error\":\"Required params: front, back, out\"}");
@@ -873,10 +1109,20 @@ public final class Main {
             return;
         }
 
+        // ffmpeg encodes to a .tmp.mp4 sibling first; the finished file is moved
+        // atomically onto the requested output only after a clean exit.
+        Path outPath = Path.of(out);
+        Path tmpOutPath = tmpSibling(outPath);
+
         String body = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
 
         Path cmdFile = Files.createTempFile("fusion_cmd_", ".txt");
         try {
+            // Validate the trim range before anything else parses it, so a
+            // malformed startSec/endSec is a clean 400 instead of an uncaught
+            // NumberFormatException.
+            TrimRange range = parseTrimRange(startSec, endSec);
+            double startOffset = range.startSec();
             String script = buildOvercaptureCurve(body, startOffset);
             Files.writeString(cmdFile, script);
 
@@ -947,20 +1193,26 @@ public final class Main {
             cmd.add("aac");
             cmd.add("-b:a");
             cmd.add(wavPath != null ? "384k" : "320k");
-            if (endSec != null && !endSec.isBlank()) {
+            if (!Double.isNaN(range.endSec())) {
                 cmd.add("-t");
-                cmd.add(String.format("%.3f", Double.parseDouble(endSec) - startOffset));
+                cmd.add(String.format("%.3f", range.endSec() - startOffset));
             }
-            cmd.add(out);
+            cmd.add(tmpOutPath.toString());
 
             Process proc = new ProcessBuilder(cmd).redirectErrorStream(true).start();
             String log = new String(proc.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
             int exit = proc.waitFor();
             if (exit == 0) {
+                // Atomically publish the finished file onto the requested path.
+                Files.move(tmpOutPath, outPath, StandardCopyOption.REPLACE_EXISTING);
                 sendJson(ex, 200, "{\"status\":\"completed\",\"output\":\"" + escapeJson(out) + "\"}");
             } else {
+                Files.deleteIfExists(tmpOutPath);
                 sendJson(ex, 500, "{\"error\":\"FFmpeg exited with code " + exit + "\",\"log\":\"" + escapeJson(log) + "\"}");
             }
+        } catch (IllegalArgumentException e) {
+            // malformed startSec/endSec or keyframe body -> HTTP 400
+            sendJson(ex, 400, "{\"error\":\"" + escapeJson(e.getMessage()) + "\"}");
         } catch (Exception e) {
             sendJson(ex, 500, "{\"error\":\"" + escapeJson(e.getMessage()) + "\"}");
         } finally {
@@ -1070,6 +1322,98 @@ public final class Main {
         return a + wrapped * t;
     }
 
+    // Bakes the Madgwick orientation path into the 30 fps ffmpeg sendcmd script
+    // that drives v360@stab in reset_rot mode. Each line commands the inverse
+    // yaw/pitch/roll of the SLERP'd body orientation (matching the viewport's
+    // sampleGyroQuaternion), which re-levels the horizon in the stitched
+    // equirect exactly like the live preview. Timestamps are relative to the
+    // export start (-ss already moved the inputs' timeline origin).
+    private static String buildStabilizeScript(List<OrientationSample> orientations, double startSec, double endSec) {
+        double first = orientations.getFirst().timestampSec();
+        double last = orientations.getLast().timestampSec();
+        double clipStart = Math.max(first, startSec);
+        double clipEnd = (Double.isNaN(endSec) || endSec > last) ? last : endSec;
+        if (clipEnd <= clipStart) return "";
+
+        double step = 1.0 / 30.0;
+        StringBuilder script = new StringBuilder();
+        for (double t = 0.0; t <= (clipEnd - clipStart) + step / 2.0; t += step) {
+            double[] q = sampleOrientation(orientations, clipStart + t);
+            double[] angles = inverseOrientationAnglesDeg(q);
+            script.append(String.format(Locale.ROOT,
+                            "%.3f v360@stab yaw %.3f, v360@stab pitch %.3f, v360@stab roll %.3f;",
+                            t, angles[0], angles[1], angles[2]))
+                    .append('\n');
+        }
+        return script.toString();
+    }
+
+    // Viewport-matched orientation lookup: clamp to the first/last sample outside
+    // the recorded range, SLERP between the surrounding samples inside it.
+    private static double[] sampleOrientation(List<OrientationSample> samples, double timeSec) {
+        OrientationSample first = samples.getFirst();
+        if (timeSec <= first.timestampSec()) {
+            return new double[]{first.w(), first.x(), first.y(), first.z()};
+        }
+        OrientationSample last = samples.getLast();
+        if (timeSec >= last.timestampSec()) {
+            return new double[]{last.w(), last.x(), last.y(), last.z()};
+        }
+        int lo = 0;
+        int hi = samples.size() - 1;
+        while (lo + 1 < hi) {
+            int mid = (lo + hi) >>> 1;
+            if (samples.get(mid).timestampSec() <= timeSec) lo = mid;
+            else hi = mid;
+        }
+        OrientationSample a = samples.get(lo);
+        OrientationSample b = samples.get(hi);
+        double span = b.timestampSec() - a.timestampSec();
+        double alpha = span > 1e-6 ? (timeSec - a.timestampSec()) / span : 0.0;
+        return slerpQuat(new double[]{a.w(), a.x(), a.y(), a.z()},
+                         new double[]{b.w(), b.x(), b.y(), b.z()}, alpha);
+    }
+
+    // Spherical linear interpolation with shortest-path sign handling; when the
+    // quaternions are nearly parallel, plain linear blending is accurate enough.
+    private static double[] slerpQuat(double[] a, double[] b, double alpha) {
+        double dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+        double[] bb = b;
+        if (dot < 0.0) {
+            dot = -dot;
+            bb = new double[]{b[0], -b[1], -b[2], -b[3]};
+        }
+        if (dot > 0.9995) {
+            double[] lin = new double[4];
+            for (int i = 0; i < 4; i++) lin[i] = a[i] + (bb[i] - a[i]) * alpha;
+            return lin;
+        }
+        double theta = Math.acos(Math.min(1.0, dot));
+        double sinTheta = Math.sin(theta);
+        double wa = Math.sin((1.0 - alpha) * theta) / sinTheta;
+        double wb = Math.sin(alpha * theta) / sinTheta;
+        double[] out = new double[4];
+        for (int i = 0; i < 4; i++) out[i] = wa * a[i] + wb * bb[i];
+        return out;
+    }
+
+    // Converts the body->world orientation quaternion into the inverse ZYX Euler
+    // angles in degrees (yaw around the filter's world vertical Z, pitch around
+    // Y, roll around X) — the rotation that re-levels the horizon for v360's
+    // reset_rot mode.
+    private static double[] inverseOrientationAnglesDeg(double[] q) {
+        double w = q[0], x = -q[1], y = -q[2], z = -q[3]; // conjugate = inverse rotation
+        double norm = Math.sqrt(w * w + x * x + y * y + z * z);
+        w /= norm; x /= norm; y /= norm; z /= norm;
+        double sinPitch = 2.0 * (w * y - z * x);
+        if (sinPitch > 1.0) sinPitch = 1.0;
+        else if (sinPitch < -1.0) sinPitch = -1.0;
+        double pitch = Math.asin(sinPitch);
+        double yaw = Math.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z));
+        double roll = Math.atan2(2.0 * (w * x + y * z), 1.0 - 2.0 * (x * x + y * y));
+        return new double[]{Math.toDegrees(yaw), Math.toDegrees(pitch), Math.toDegrees(roll)};
+    }
+
     // -ss and -itsoffset are per-input options, so each must be repeated before the
     // -i it targets to fast-seek (and time-shift) all inputs to the same start point.
     private static void addSeekAndInputs(List<String> cmd, String startSec, String front, String back,
@@ -1124,8 +1468,57 @@ public final class Main {
         return null;
     }
 
+    // The parsed and validated optional trim range: startSec defaults to 0 and
+    // endSec stays NaN when absent (no -t duration is emitted).
+    private record TrimRange(double startSec, double endSec) {
+    }
+
+    // Parses the optional startSec/endSec query params and validates them: both
+    // must be finite, non-negative seconds, and end must be strictly after
+    // start. Throws IllegalArgumentException (mapped to HTTP 400 by the callers)
+    // on malformed input.
+    private static TrimRange parseTrimRange(String startRaw, String endRaw) {
+        double start = 0.0;
+        double end = Double.NaN;
+        if (startRaw != null && !startRaw.isBlank()) {
+            start = parseTrimSeconds("startSec", startRaw);
+        }
+        if (endRaw != null && !endRaw.isBlank()) {
+            end = parseTrimSeconds("endSec", endRaw);
+            if (end <= start) {
+                throw new IllegalArgumentException("'endSec' must be greater than 'startSec'");
+            }
+        }
+        return new TrimRange(start, end);
+    }
+
+    private static double parseTrimSeconds(String name, String raw) {
+        double v;
+        try {
+            v = Double.parseDouble(raw.trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("'" + name + "' must be a number of seconds, got: " + raw);
+        }
+        if (!Double.isFinite(v) || v < 0.0) {
+            throw new IllegalArgumentException("'" + name + "' must be a finite value >= 0, got: " + raw);
+        }
+        return v;
+    }
+
+    // The temporary sibling ffmpeg encodes to before the finished file is moved
+    // atomically onto the requested output: "x.mp4" -> "x.tmp.mp4" (the name is
+    // left untouched when it lacks a .mp4 suffix).
+    private static Path tmpSibling(Path outPath) {
+        String name = outPath.getFileName().toString();
+        String base = name.toLowerCase(Locale.ROOT).endsWith(".mp4")
+                ? name.substring(0, name.length() - 4)
+                : name;
+        return outPath.resolveSibling(base + ".tmp.mp4");
+    }
+
     // Appends the output duration (-t) when an end time is given. The duration is
     // endSec minus startSec, since -ss already moved each input's timeline origin.
+    // Callers must run parseTrimRange first so the values are guaranteed numeric.
     private static void appendTrimDuration(List<String> cmd, String startSec, String endSec) {
         if (endSec == null || endSec.isBlank()) return;
         double start = (startSec == null || startSec.isBlank()) ? 0.0 : Double.parseDouble(startSec);
