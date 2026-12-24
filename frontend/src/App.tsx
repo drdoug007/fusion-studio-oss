@@ -32,6 +32,7 @@ interface DetectedDevices {
   frontVolumes: string[];
   backVolumes: string[];
   usbCameraDetected: boolean;
+  gphoto2Available?: boolean;
   clipCount: number;
   totalBytes: number;
 }
@@ -1087,14 +1088,14 @@ export default function App() {
     }
   };
 
-  const importDevice = async (frontDir: string, backDir: string, destDir: string) => {
+  const importDevice = async (frontDir: string, backDir: string, destDir: string, useMtp = false) => {
     if (!apiBaseUrl || importingDevice) return;
     setImportingDevice(true);
     try {
       const response = await fetch(`${apiBaseUrl}/import-device`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ frontDir, backDir, destDir }),
+        body: JSON.stringify(useMtp ? { useMtp: true, destDir } : { frontDir, backDir, destDir }),
       });
       const data: { dir: string; copiedFiles: number; bytes: number; error?: string } = await response.json();
       if (!response.ok) throw new Error(data.error ?? `HTTP ${response.status}`);
@@ -2202,7 +2203,7 @@ function ImportDeviceModal({ devices, scanError, importing, onRefresh, onImport,
   scanError: string | null;
   importing: boolean;
   onRefresh: () => Promise<void>;
-  onImport: (frontDir: string, backDir: string, destDir: string) => Promise<void>;
+  onImport: (frontDir: string, backDir: string, destDir: string, useMtp?: boolean) => Promise<void>;
   onClose: () => void;
 }) {
   const [frontChoice, setFrontChoice] = useState('');
@@ -2212,6 +2213,8 @@ function ImportDeviceModal({ devices, scanError, importing, onRefresh, onImport,
   const [refreshing, setRefreshing] = useState(false);
   const frontVolumes = devices?.frontVolumes ?? [];
   const backVolumes = devices?.backVolumes ?? [];
+  const usbOnly = frontVolumes.length === 0 && backVolumes.length === 0 && devices?.usbCameraDetected === true;
+  const mtpReady = usbOnly && devices?.gphoto2Available === true;
   const front = frontVolumes.includes(frontChoice) ? frontChoice : (frontVolumes[0] ?? '');
   const back = backVolumes.includes(backChoice) ? backChoice : (backVolumes[0] ?? '');
   const chooseDestination = async () => {
@@ -2248,8 +2251,12 @@ function ImportDeviceModal({ devices, scanError, importing, onRefresh, onImport,
             try { await onRefresh(); } finally { setRefreshing(false); }
           }}>{refreshing ? 'Refreshing…' : 'Refresh Devices'}</button>
         </div>
-        {devices?.usbCameraDetected && frontVolumes.length === 0 && backVolumes.length === 0 && (
-          <p className="rounded bg-emerald-500/10 p-3 text-xs leading-relaxed text-emerald-300">GoPro Fusion detected via USB-C. To mount the SD cards as volumes on macOS, insert the dual microSD cards into a reader (or switch USB connection mode).</p>
+        {usbOnly && (
+          <p className="rounded bg-emerald-500/10 p-3 text-xs leading-relaxed text-emerald-300">
+            {mtpReady
+              ? 'GoPro Fusion connected via USB-C (MTP mode ready via gphoto2).'
+              : 'GoPro Fusion detected via USB-C. Install gphoto2 (brew install gphoto2) for cable-only MTP transfer, or insert the microSD cards into a reader.'}
+          </p>
         )}
         <label className="block space-y-1 text-xs text-zinc-400">
           <span>Destination workspace</span>
@@ -2259,9 +2266,9 @@ function ImportDeviceModal({ devices, scanError, importing, onRefresh, onImport,
           </div>
         </label>
         {(error || scanError) && <p role="alert" className="break-words text-xs text-red-400">{error ?? scanError}</p>}
-        <button disabled={importing || !front || !back || !destination.trim() || !!scanError} className="w-full rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-zinc-800 disabled:text-zinc-500" onClick={async () => {
+        <button disabled={importing || (!mtpReady && (!front || !back)) || !destination.trim() || !!scanError} className="w-full rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-zinc-800 disabled:text-zinc-500" onClick={async () => {
           setError(null);
-          try { await onImport(front, back, destination.trim()); }
+          try { await onImport(front, back, destination.trim(), mtpReady); }
           catch (e) { setError(e instanceof Error ? e.message : String(e)); }
         }}>{importing ? 'Importing files…' : 'Import & Open Folder'}</button>
       </div>

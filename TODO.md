@@ -2,6 +2,8 @@
 
 ## Completed Milestones
 
+- [X] **Cable-Only USB-C MTP Transfer (`gphoto2`)**
+
 - [X] **Synthetic Calibration Test Pattern & Subject-Distance Parallax Presets**
 
 ### 1. Backend Per-Clip Calibration Persistence (Java Sidecar)

@@ -35,6 +35,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -65,6 +66,7 @@ public final class Main {
     // read on its own virtual thread so neither process can block on a full pipe
     // buffer while the other one is still running.
     private static final ExecutorService FFMPEG_OUTPUT_EXECUTOR = Executors.newVirtualThreadPerTaskExecutor();
+    private static final ReentrantLock MTP_LOCK = new ReentrantLock();
 
     public static void main(String[] args) throws Exception {
         // CLI test mode: --dump-gpmf /path/to/GPFR0001.MP4
@@ -146,8 +148,32 @@ public final class Main {
                     }
                 }
             }
+            boolean usbDetected = usbFusionCameraDetected();
+            String gphoto2 = findGphoto2();
+            if (frontVolumes.isEmpty() && backVolumes.isEmpty() && usbDetected && gphoto2 != null
+                    && MTP_LOCK.tryLock()) {
+                try {
+                    var fronts = new HashSet<String>();
+                    var backs = new HashSet<String>();
+                    for (MtpFile file : listMtpFiles(releaseMacPtpAndFindGphoto2())) {
+                        totalBytes += file.size();
+                        Matcher match = FUSION_PATTERN.matcher(file.name());
+                        if (!match.matches()) continue;
+                        String prefix = match.group(1).toUpperCase(Locale.ROOT);
+                        String id = (prefix.startsWith("GP") ? "" : prefix.substring(2) + "_") + match.group(2);
+                        (prefix.startsWith("GPFR") || prefix.startsWith("GF") ? fronts : backs).add(id);
+                    }
+                    fronts.retainAll(backs);
+                    clips.addAll(fronts);
+                } catch (IOException ignored) {
+                    // Keep USB presence visible even when the camera is busy or locked.
+                } finally {
+                    MTP_LOCK.unlock();
+                }
+            }
             sendJson(ex, 200, Json.write(Map.of("frontVolumes", frontVolumes, "backVolumes", backVolumes,
-                    "usbCameraDetected", usbFusionCameraDetected(), "clipCount", clips.size(), "totalBytes", totalBytes)));
+                    "usbCameraDetected", usbDetected, "gphoto2Available", gphoto2 != null,
+                    "clipCount", clips.size(), "totalBytes", totalBytes)));
         } catch (IOException e) {
             sendJson(ex, 500, Json.write(Map.of("error", e.toString())));
         }
@@ -191,6 +217,124 @@ public final class Main {
         return Path.of(value).toAbsolutePath().normalize();
     }
 
+    private record MtpFile(String folder, String name, int number, long size, boolean back) {}
+
+    private static String findGphoto2() {
+        for (String path : List.of("/opt/homebrew/bin/gphoto2", "/usr/local/bin/gphoto2")) {
+            if (Files.isExecutable(Path.of(path))) return path;
+        }
+        for (String directory : System.getenv().getOrDefault("PATH", "").split(":")) {
+            if (directory.isBlank()) continue;
+            Path candidate = Path.of(directory, "gphoto2");
+            if (Files.isRegularFile(candidate) && Files.isExecutable(candidate)) return candidate.toString();
+        }
+        return null;
+    }
+
+    private static String releaseMacPtpAndFindGphoto2() throws IOException {
+        String binary = findGphoto2();
+        if (binary == null) throw new IOException("gphoto2 is not installed. Install it with brew install gphoto2.");
+        try {
+            runDeviceCommand(List.of("/usr/bin/killall", "-9", "PTPCamera", "ptpcamerad"), 5);
+        } catch (IOException ignored) {
+            // No running daemon (or no permission to stop it) is not fatal.
+        }
+        return binary;
+    }
+
+    private static FfmpegResult runDeviceCommand(List<String> command, long timeoutSeconds) throws IOException {
+        ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true);
+        builder.environment().put("LC_ALL", "C"); // Stable English folder headers and size units.
+        Process process = builder.start();
+        CompletableFuture<FfmpegResult> output = CompletableFuture.supplyAsync(
+                () -> drainAndWait(process), FFMPEG_OUTPUT_EXECUTOR);
+        try {
+            if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+                throw new IOException("Device command timed out after " + timeoutSeconds + " seconds");
+            }
+            return output.join();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Device command interrupted", e);
+        } finally {
+            if (process.isAlive()) process.destroyForcibly();
+        }
+    }
+
+    private static List<MtpFile> listMtpFiles(String binary) throws IOException {
+        FfmpegResult result = runDeviceCommand(List.of(binary, "--list-files"), 10);
+        if (result.exitCode() != 0) throw new IOException("Camera listing failed: " + result.log());
+        Pattern folderPattern = Pattern.compile("folder '([^']+)'", Pattern.CASE_INSENSITIVE);
+        Pattern filePattern = Pattern.compile("^#(\\d+)\\s+(.+?\\.(?:MP4|LRV|WAV))(?:\\s+(.*))?$", Pattern.CASE_INSENSITIVE);
+        Pattern sizePattern = Pattern.compile("([0-9]+(?:\\.[0-9]+)?)\\s*(GB|MB|KB|B|bytes)\\b", Pattern.CASE_INSENSITIVE);
+        List<MtpFile> files = new ArrayList<>();
+        String folder = "";
+        for (String line : result.log().split("\\R")) {
+            Matcher header = folderPattern.matcher(line);
+            if (header.find()) {
+                folder = header.group(1);
+                continue;
+            }
+            String upper = folder.toUpperCase(Locale.ROOT);
+            if (!upper.endsWith("/100GFRNT") && !upper.endsWith("/100GBACK")) continue;
+            Matcher file = filePattern.matcher(line.trim());
+            if (!file.matches()) continue;
+            String name = file.group(2);
+            if (name.contains("/") || name.contains("\\")) throw new IOException("Invalid camera filename");
+            long size = 0;
+            Matcher sizeMatch = sizePattern.matcher(file.group(3) == null ? "" : file.group(3));
+            if (sizeMatch.find()) {
+                long multiplier = switch (sizeMatch.group(2).toUpperCase(Locale.ROOT)) {
+                    case "KB" -> 1024L;
+                    case "MB" -> 1024L * 1024;
+                    case "GB" -> 1024L * 1024 * 1024;
+                    default -> 1L;
+                };
+                size = (long) (Double.parseDouble(sizeMatch.group(1)) * multiplier);
+            }
+            files.add(new MtpFile(folder, name, Integer.parseInt(file.group(1)), size, upper.endsWith("/100GBACK")));
+        }
+        return files;
+    }
+
+    private static Map<String, Object> importMtpDevice(Path destination) throws IOException {
+        if (!MTP_LOCK.tryLock()) throw new IOException("Camera is busy. Retry when the current device operation finishes.");
+        try {
+            String binary = releaseMacPtpAndFindGphoto2();
+            List<MtpFile> files = listMtpFiles(binary);
+            if (files.isEmpty()) throw new IOException("No Fusion media found on the MTP camera");
+            Files.createDirectories(destination.resolve("100GFRNT"));
+            Files.createDirectories(destination.resolve("100GBACK"));
+            int copied = 0;
+            long bytes = 0;
+            for (MtpFile file : files) {
+                Path output = destination.resolve(file.back() ? "100GBACK" : "100GFRNT").resolve(file.name());
+                if (Files.exists(output)) continue; // Same behavior as gphoto2 --skip-existing.
+                // Stage downloads so an interrupted transfer cannot be mistaken for a completed file.
+                Path staging = Files.createTempDirectory(output.getParent(), ".fusion-mtp-");
+                Path pending = staging.resolve(file.name());
+                try {
+                    FfmpegResult result = runDeviceCommand(List.of(binary, "--folder", file.folder(),
+                            "--get-file", Integer.toString(file.number()), "--filename", pending.toString(),
+                            "--skip-existing"), 3600);
+                    if (result.exitCode() != 0 || !Files.isRegularFile(pending)) {
+                        throw new IOException("Camera download failed for " + file.name() + ": " + result.log());
+                    }
+                    long downloaded = Files.size(pending);
+                    Files.move(pending, output);
+                    copied++;
+                    bytes += downloaded;
+                } finally {
+                    Files.deleteIfExists(pending);
+                    Files.deleteIfExists(staging);
+                }
+            }
+            return Map.of("dir", destination.toString(), "copiedFiles", copied, "bytes", bytes);
+        } finally {
+            MTP_LOCK.unlock();
+        }
+    }
+
     private static void handleImportDevice(HttpExchange ex) throws IOException {
         if (handleCorsPreflight(ex)) return;
         if (!"POST".equalsIgnoreCase(ex.getRequestMethod())) {
@@ -205,9 +349,14 @@ public final class Main {
             return;
         }
         try {
+            Path destination = deviceImportPath(stringField(payload, "destDir"));
+            if (booleanField(payload, "useMtp") || (stringField(payload, "frontDir").isBlank()
+                    && stringField(payload, "backDir").isBlank())) {
+                sendJson(ex, 200, Json.write(importMtpDevice(destination)));
+                return;
+            }
             Path front = deviceImportPath(stringField(payload, "frontDir"));
             Path back = deviceImportPath(stringField(payload, "backDir"));
-            Path destination = deviceImportPath(stringField(payload, "destDir"));
             if (!Files.isDirectory(front) || !Files.isDirectory(back)) {
                 throw new IllegalArgumentException("frontDir and backDir must be existing directories");
             }
