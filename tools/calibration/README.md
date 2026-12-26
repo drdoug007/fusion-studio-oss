@@ -1,5 +1,15 @@
 # Read-only Fusion projection validation
 
+Short-interval visual/gyro rotation validation is available in
+`validate_visual_motion.py`. It tracks source-image corners with forward/backward
+Lucas–Kanade flow inside previously reference-matched scene regions, converts
+only point coordinates through the frozen metadata projection, and independently
+fits Front and Back rotations. It requires agreement before ranking signed gyro
+axes and a bounded time offset. Regions are not assumed to be distant merely
+because they match the reference; parallax and moving subjects can invalidate
+them. No application calibration or stabilization is changed. Results and
+reproduction commands are in `calibration-results/0640-visual-motion/REPORT.md`.
+
 Motion-axis validation is documented in
 `calibration-results/0640-motion/REPORT.md`. Its Java CLI evaluates explicit
 sensor conventions without video decoding; `validate_motion_conventions.py`
