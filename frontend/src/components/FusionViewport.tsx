@@ -1,7 +1,10 @@
+import { boundedPreviewSize, previewJpeg, type McpPreviewCapture, type McpPreviewImage } from '../mcpPreview';
+import { type LensProfile, usableProfile } from '../lensCalibration';
 import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import fragmentShader from '../shaders/fusionStitch.frag.glsl?raw';
+import { fitMarkerPairs, markerRmsDeg, type GeometryFitPatch, type MarkerFitResult } from '../markerAlignment';
 
 export interface OrientationSample {
     t: number;
@@ -16,9 +19,9 @@ export interface OrientationSample {
  *  `backOffsetSec` is optional and defaults to 0 (no offset) when absent. */
 export interface TelemetryData {
     samples: OrientationSample[];
-    /** GPBK start-frame offset relative to GPFR, in seconds (positive when the
-     *  back lens starts later). The back lens video is synced to
-     *  `frontTime - backOffsetSec` during playback and scrubbing. */
+    /** Front-start minus Back-start timecode, in seconds (negative when Back
+     *  starts later). An untrimmed Back lens is synced to
+     *  `frontTime + backOffsetSec` during playback and scrubbing. Synced proxies use zero. */
     backOffsetSec?: number;
 }
 
@@ -55,6 +58,10 @@ export interface TrimRange {
 }
 
 export interface CalibrationParams {
+    lensMode: number;
+    syncOffsetSec: number; // Legacy preset migration only.
+    frontSyncSec: number;
+    backSyncSec: number;
     lensFovDeg: number;
     featherDeg: number;
     backYawDeg: number;
@@ -264,6 +271,10 @@ function bestVerticalShift(a: Float32Array, b: Float32Array): number {
 }
 
 export const DEFAULT_CALIBRATION: CalibrationParams = {
+    lensMode: 0,
+    syncOffsetSec: 0,
+    frontSyncSec: 0,
+    backSyncSec: 0,
     lensFovDeg: 195.0,
     featherDeg: 12.0,
     backYawDeg: 0.0,
@@ -288,6 +299,23 @@ export const DEFAULT_CALIBRATION: CalibrationParams = {
     backSat: 1.0,
 };
 
+export function SyncOffsetControl({ label, value, onChange }: { label: string; value: number; onChange: (value: number) => void }) {
+    return <div className="space-y-1 rounded border border-zinc-700 bg-zinc-950/95 p-2 text-xs text-zinc-200" onClick={(event) => event.stopPropagation()}>
+        <div className="flex items-center justify-between gap-4">
+            <span>{label} Sync</span>
+            <span className="font-mono">{value > 0 ? '+' : ''}{value.toFixed(3)} s</span>
+            <button type="button" className="rounded bg-zinc-700 px-2 py-1" onClick={() => onChange(0)}>Zero</button>
+        </div>
+        <input aria-label={`${label} sync offset in seconds`} className="w-full" type="range" min={0} max={1} step={0.001} value={value} onChange={(event) => onChange(Number(event.target.value))} />
+        <div className="flex justify-between text-[10px] text-zinc-400"><span>0 · original time</span><span>+1 s · advance {label}</span></div>
+        <div className="flex items-center justify-center gap-2">
+            <button type="button" className="rounded bg-zinc-800 px-2 py-1" onClick={() => onChange(Math.max(0, value - 1001 / 30000))}>−1 frame</button>
+            <span className="text-[10px] text-zinc-500">29.97 fps</span>
+            <button type="button" className="rounded bg-zinc-800 px-2 py-1" onClick={() => onChange(Math.min(1, value + 1001 / 30000))}>+1 frame</button>
+        </div>
+    </div>;
+}
+
 /** Imperative handle exposed by FusionViewport so the parent can read the live
  *  virtual camera (e.g. to snapshot it into a keyframe) or bake the camera
  *  timeline into an export curve. */
@@ -307,10 +335,15 @@ export interface FusionViewportHandle {
      *  stitch seams, and return numeric luma/vertical-shift diagnostics plus the
      *  crops as data URLs for the sidecar's /auto-align endpoint. */
     analyzeSeamMetrics(): Promise<SeamAnalysis>;
+    captureMarkerAlignment(): {
+        images: string[];
+        markerPairs: { id: number; color: string; frontUv: [number, number]; backUv: [number, number] }[];
+    };
     /** Full-frame diagnostic capture: PNG data URLs of both raw lens videos
      *  (drawn at their native videoWidth×videoHeight) plus one frame of the
      *  current stitched render. Returns null while the GL pipeline is not
      *  initialized. */
+    captureMcpPreviews(): McpPreviewCapture;
     captureDiagnosticFrames(): {
         frontDataUrl: string;
         backDataUrl: string;
@@ -318,15 +351,30 @@ export interface FusionViewportHandle {
     } | null;
 }
 
+const MARKER_COLORS = ['#00ffff', '#ffcc00', '#ff66cc', '#66ff66', '#ff8844', '#aa88ff', '#ffffff', '#66aaff'];
+interface MarkerPair {
+    front: [number, number] | null;
+    back: [number, number] | null;
+    color: number;
+}
+const emptyMarkerPair = (color = 0): MarkerPair => ({ front: null, back: null, color });
+
 interface FusionViewportProps {
     frontFilePath: string | null;
     backFilePath: string | null;
+    sourceClockOffsets?: { front: number; back: number };
     /** Gyro telemetry for the selected clip; null while it is loading or if the
      *  load failed. */
     telemetry?: TelemetryData | null;
     stabilize: boolean;
     mode: 'equirect' | 'overcapture';
+    seamGuides?: boolean;
+    onAlignMarkers?: () => void;
+    aligningMarkers?: boolean;
+    onFitCalibration?: (patch: GeometryFitPatch) => void;
+    onSyncOffsetChange?: (key: 'frontSyncSec' | 'backSyncSec', value: number) => void;
     calibration?: CalibrationParams;
+    lensProfile?: LensProfile | null;
     keyframes: CameraKeyframe[];
     onKeyframesChange?: (next: CameraKeyframe[]) => void;
     onTimeUpdate?: (currentTime: number, duration: number) => void;
@@ -414,10 +462,17 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
     const {
         frontFilePath,
         backFilePath,
+        sourceClockOffsets = { front: 0, back: 0 },
         telemetry,
         stabilize,
         mode,
+        seamGuides = false,
+        onAlignMarkers,
+        aligningMarkers = false,
+        onFitCalibration,
+        onSyncOffsetChange,
         calibration = DEFAULT_CALIBRATION,
+        lensProfile = null,
         keyframes,
         onKeyframesChange,
         onTimeUpdate,
@@ -431,6 +486,8 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
     const frontTexRef = useRef<THREE.VideoTexture | null>(null);
     const backTexRef = useRef<THREE.VideoTexture | null>(null);
     const materialRef = useRef<THREE.ShaderMaterial | null>(null);
+    const frontGuideCanvasRef = useRef<HTMLCanvasElement | null>(null);
+    const backGuideCanvasRef = useRef<HTMLCanvasElement | null>(null);
     // Held so the imperative handle can force a synchronous unfeathered render
     // (for seam-crop capture) without re-creating the GL pipeline.
     const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -439,6 +496,7 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
 
     const [isPlaying, setIsPlaying] = useState(false);
     const [currentTime, setCurrentTime] = useState(0);
+    const [backCurrentTime, setBackCurrentTime] = useState(0);
     const [duration, setDuration] = useState(0);
     // Toggles the floating front/back lens preview strip. When hidden, both <video>
     // elements stay mounted inside the collapsed card so WKWebView keeps decoding.
@@ -446,6 +504,81 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
     // Expands the floating PiP into a full-window side-by-side comparison of both
     // lenses; hiding the sources or pressing Escape collapses it again.
     const [expandedSources, setExpandedSources] = useState(false);
+    const [pickingMarkers, setPickingMarkers] = useState(false);
+    const [markerPairs, setMarkerPairs] = useState<MarkerPair[]>([emptyMarkerPair()]);
+    const [activeMarkerPair, setActiveMarkerPair] = useState(0);
+    const frontMarker = markerPairs[activeMarkerPair]?.front;
+    const backMarker = markerPairs[activeMarkerPair]?.back;
+    const hasMarkers = markerPairs.some((pair) => pair.front !== null || pair.back !== null);
+    const lensComparison = (() => {
+        const pairs = markerPairs.flatMap((pair) => pair.front && pair.back ? [{ front: pair.front, back: pair.back }] : []);
+        const video = frontVideoRef.current;
+        if (!pairs.length || !video?.videoWidth || !usableProfile(lensProfile, calibration.lensFovDeg)) return null;
+        try {
+            const aspect = video.videoWidth / video.videoHeight;
+            return { current: markerRmsDeg(pairs, calibration, aspect), metadata: markerRmsDeg(pairs, calibration, aspect, lensProfile) };
+        } catch { return null; }
+    })();
+    const [markerTime, setMarkerTime] = useState<number | null>(null);
+    const [fitFov, setFitFov] = useState(false);
+    const [markerFit, setMarkerFit] = useState<{ result: MarkerFitResult; ids: number[] } | null>(null);
+    const [fitError, setFitError] = useState<string | null>(null);
+    // Error reports describe the picked points at the time of the fit.
+    useEffect(() => { setMarkerFit(null); setFitError(null); }, [markerPairs, fitFov]);
+
+    const fitMarkers = () => {
+        setFitError(null);
+        try {
+            const video = frontVideoRef.current;
+            if (!video?.videoWidth || !video.videoHeight || !onFitCalibration) throw new Error('Viewport is not ready.');
+            if (markerTime === null || Math.abs(timelineTime(video.currentTime) - markerTime) > 0.1) throw new Error('Frame changed; pick the marker pairs again.');
+            frontVideoRef.current?.pause();
+            backVideoRef.current?.pause();
+            setIsPlaying(false);
+            const complete = markerPairs.flatMap((pair, index) => pair.front && pair.back
+                ? [{ front: pair.front, back: pair.back, id: index + 1 }] : []);
+            const result = fitMarkerPairs(complete, calibration, video.videoWidth / video.videoHeight, fitFov, calibration.lensMode === 1 ? lensProfile : null);
+            setMarkerFit({ result, ids: complete.map((p) => p.id) });
+            if (result.applied) onFitCalibration(result.calibration);
+        } catch (error) {
+            setMarkerFit(null);
+            setFitError(error instanceof Error ? error.message : String(error));
+        }
+    };
+    const showSourceOverlays = seamGuides || pickingMarkers || hasMarkers;
+
+    useEffect(() => {
+        if (markerTime !== null && Math.abs(currentTime - markerTime) > 0.1) {
+            setMarkerPairs([emptyMarkerPair()]);
+            setActiveMarkerPair(0);
+            setMarkerTime(null);
+        }
+    }, [currentTime, markerTime]);
+
+    const pickSourceMarker = (event: React.MouseEvent<HTMLDivElement>, back: boolean) => {
+        event.stopPropagation();
+        if (!pickingMarkers && !showExpanded) {
+            setExpandedSources(true);
+            return;
+        }
+        // Expanded sources are a picking surface; only Shrink/Escape closes it.
+        setPickingMarkers(true);
+        frontVideoRef.current?.pause();
+        backVideoRef.current?.pause();
+        setIsPlaying(false);
+        const video = back ? backVideoRef.current : frontVideoRef.current;
+        if (!video || !video.videoWidth || !video.videoHeight) return;
+        const rect = video.getBoundingClientRect();
+        const scale = (showExpanded ? Math.min : Math.max)(rect.width / video.videoWidth, rect.height / video.videoHeight);
+        const width = video.videoWidth * scale;
+        const height = video.videoHeight * scale;
+        const u = (event.clientX - rect.left - (rect.width - width) / 2) / width;
+        const v = 1 - (event.clientY - rect.top - (rect.height - height) / 2) / height;
+        if (u < 0 || u > 1 || v < 0 || v > 1) return;
+        setMarkerPairs((pairs) => pairs.map((pair, index) => index === activeMarkerPair
+            ? { ...pair, [back ? 'back' : 'front']: [u, v] as [number, number] } : pair));
+        setMarkerTime(timelineTime(frontVideoRef.current?.currentTime ?? 0));
+    };
 
     // Escape collapses the expanded side-by-side source view.
     useEffect(() => {
@@ -466,11 +599,15 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
         const s = Math.floor(sec % 60);
         return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
     };
+    const formatSourceTime = (seconds: number) => {
+        const ms = Math.max(0, Math.round(seconds * 1000));
+        return `${String(Math.floor(ms / 3600000)).padStart(2, '0')}:${String(Math.floor(ms / 60000) % 60).padStart(2, '0')}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}.${String(ms % 1000).padStart(3, '0')}`;
+    };
 
     const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
         const newTime = parseFloat(e.target.value);
         setCurrentTime(newTime);
-        if (frontVideoRef.current) frontVideoRef.current.currentTime = newTime;
+        if (frontVideoRef.current) frontVideoRef.current.currentTime = frontSourceTime(newTime);
         if (backVideoRef.current) backVideoRef.current.currentTime = targetBackTime(newTime);
     };
 
@@ -531,8 +668,29 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
     /** The back-lens timestamp matching a front-lens timestamp, applying the
      *  tmcd start-frame offset so both lenses show the same instant. Reads the
      *  ref so the mount-once render loop always sees the current telemetry. */
-    const targetBackTime = (frontTime: number): number =>
-        Math.max(0, frontTime - (telemetryRef.current?.backOffsetSec ?? 0));
+    const syncRef = useRef(calibration);
+    syncRef.current = calibration;
+    const frontTrim = () => syncRef.current.frontSyncSec;
+    const backTrim = () => syncRef.current.backSyncSec;
+    const timelineTime = (frontTime: number) => Math.max(0, frontTime - frontTrim());
+    const frontSourceTime = (time: number) => time + frontTrim();
+    const targetBackTime = (time: number) => time + backTrim();
+
+    // Seek both existing proxies immediately when the manual offset changes.
+    useEffect(() => {
+        const f = frontVideoRef.current;
+        const b = backVideoRef.current;
+        if (!f || !b) return;
+        f.pause();
+        b.pause();
+        setIsPlaying(false);
+        f.currentTime = frontSourceTime(currentTime);
+        b.currentTime = targetBackTime(currentTime);
+        setMarkerPairs([emptyMarkerPair()]);
+        setActiveMarkerPair(0);
+        setMarkerTime(null);
+        setMarkerFit(null);
+    }, [calibration.frontSyncSec, calibration.backSyncSec]);
 
 
     useImperativeHandle(ref, () => ({
@@ -565,7 +723,7 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
                     ),
                 );
                 // Match shader: rotateByQuatInv(eulerToMat3(uCamEuler) * rayCam, uGyroQuat)
-                sampleGyroQuaternion(t, qGyro);
+                sampleGyroQuaternion(frontSourceTime(t), qGyro);
                 qGyro.invert().multiply(qKey);
                 euler.setFromQuaternion(qGyro, 'YXZ');
 
@@ -594,6 +752,8 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
             const savedFeather = mat.uniforms.uFeatherDeg.value as number;
             const savedEdgeLift = mat.uniforms.uEdgeLift.value as number;
             const savedMode = mat.uniforms.uMode.value as number;
+            const savedMarkers = mat.uniforms.uAlignmentMarkers.value as boolean;
+            const savedGuides = mat.uniforms.uSeamGuides.value as boolean;
 
             // Unfeathered, un-lifted equirectangular frame so each crop shows a
             // single lens with no blend across the seam and no edge brightness
@@ -601,14 +761,22 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
             mat.uniforms.uFeatherDeg.value = 0.0;
             mat.uniforms.uEdgeLift.value = 0.0;
             mat.uniforms.uMode.value = 0;
-            renderer.render(scene, camera);
-
-            const leftCrop = readSeamCrop(renderer, 0.25, 0.5);
-            const rightCrop = readSeamCrop(renderer, 0.75, 0.5);
-
-            mat.uniforms.uFeatherDeg.value = savedFeather;
-            mat.uniforms.uEdgeLift.value = savedEdgeLift;
-            mat.uniforms.uMode.value = savedMode;
+            mat.uniforms.uAlignmentMarkers.value = false;
+            mat.uniforms.uSeamGuides.value = false;
+            let leftCrop: SeamCrop;
+            let rightCrop: SeamCrop;
+            try {
+                renderer.render(scene, camera);
+                leftCrop = readSeamCrop(renderer, 0.25, 0.5);
+                rightCrop = readSeamCrop(renderer, 0.75, 0.5);
+            } finally {
+                mat.uniforms.uFeatherDeg.value = savedFeather;
+                mat.uniforms.uEdgeLift.value = savedEdgeLift;
+                mat.uniforms.uMode.value = savedMode;
+                mat.uniforms.uAlignmentMarkers.value = savedMarkers;
+                mat.uniforms.uSeamGuides.value = savedGuides;
+                renderer.render(scene, camera);
+            }
 
             // Left seam: left half = back lens, right half = front lens.
             const leftBack = halfBandSamples(leftCrop, 'left');
@@ -700,13 +868,105 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
         // endpoint: each raw lens frame plus the current stitched render. The
         // renderer is created with preserveDrawingBuffer, so the synchronous
         // readback right after render() is valid (same trick as readSeamCrop).
+        captureMarkerAlignment: () => {
+            const mat = materialRef.current;
+            const renderer = rendererRef.current;
+            const scene = sceneRef.current;
+            const camera = cameraRef.current;
+            const pairs = markerPairs.flatMap((pair, index) => pair.front && pair.back
+                ? [{ id: index + 1, color: MARKER_COLORS[pair.color], frontUv: pair.front, backUv: pair.back }] : []);
+            if (!mat || !renderer || !scene || !camera || pairs.length === 0) {
+                throw new Error('Pick at least one complete Front/Back marker pair first.');
+            }
+            frontVideoRef.current?.pause();
+            backVideoRef.current?.pause();
+            setIsPlaying(false);
+            const savedMode = mat.uniforms.uMode.value;
+            const savedGuides = mat.uniforms.uSeamGuides.value;
+            const savedMarkers = mat.uniforms.uAlignmentMarkers.value;
+            const size = renderer.getSize(new THREE.Vector2());
+            try {
+                mat.uniforms.uSeamGuides.value = false;
+                mat.uniforms.uAlignmentMarkers.value = true;
+                const images: string[] = [];
+                for (const mode of [0, 2, 3]) {
+                    mat.uniforms.uMode.value = mode;
+                    renderer.setSize(mode === 0 ? 2048 : 1024, mode === 0 ? 1024 : Math.round(1024 / mat.uniforms.uTexAspect.value), false);
+                    renderer.render(scene, camera);
+                    images.push(renderer.domElement.toDataURL('image/png'));
+                }
+                return { images, markerPairs: pairs };
+            } finally {
+                mat.uniforms.uMode.value = savedMode;
+                mat.uniforms.uSeamGuides.value = savedGuides;
+                mat.uniforms.uAlignmentMarkers.value = savedMarkers;
+                renderer.setSize(size.x, size.y, false);
+                renderer.render(scene, camera);
+            }
+        },
+        captureMcpPreviews: () => {
+            const mat = materialRef.current;
+            const renderer = rendererRef.current;
+            const scene = sceneRef.current;
+            const camera = cameraRef.current;
+            const front = frontVideoRef.current;
+            const back = backVideoRef.current;
+            if (!mat || !renderer || !scene || !camera || !front || !back ||
+                front.readyState < 2 || back.readyState < 2 || front.seeking || back.seeking) {
+                throw new Error('Wait for both preview videos to load and finish seeking');
+            }
+            // All three readbacks occur in one JS task; no playback, timing,
+            // camera, calibration, or export settings are changed.
+            const images: McpPreviewImage[] = [];
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            if (!ctx) throw new Error('Preview capture is unavailable');
+            for (const [view, video, offset] of [
+                ['front', front, sourceClockOffsets.front],
+                ['back', back, sourceClockOffsets.back],
+            ] as const) {
+                const [width, height] = boundedPreviewSize(video.videoWidth, video.videoHeight);
+                canvas.width = width; canvas.height = height;
+                ctx.drawImage(video, 0, 0, width, height);
+                images.push({ view, width, height, sourceTimeSec: video.currentTime + offset, data: previewJpeg(canvas) });
+            }
+            const size = renderer.getSize(new THREE.Vector2());
+            const pixelRatio = renderer.getPixelRatio();
+            const savedMode = mat.uniforms.uMode.value;
+            const savedGuides = mat.uniforms.uSeamGuides.value;
+            const savedMarkers = mat.uniforms.uAlignmentMarkers.value;
+            try {
+                mat.uniforms.uMode.value = 0;
+                mat.uniforms.uSeamGuides.value = false;
+                mat.uniforms.uAlignmentMarkers.value = false;
+                // Force the current decoded frames into the GPU textures.
+                if (frontTexRef.current) frontTexRef.current.needsUpdate = true;
+                if (backTexRef.current) backTexRef.current.needsUpdate = true;
+                renderer.setPixelRatio(1);
+                renderer.setSize(1280, 640, false);
+                renderer.render(scene, camera);
+                canvas.width = 1280; canvas.height = 640;
+                ctx.drawImage(renderer.domElement, 0, 0, 1280, 640);
+                images.push({ view: 'stitched', width: 1280, height: 640,
+                    sourceTimeSec: front.currentTime + sourceClockOffsets.front, data: previewJpeg(canvas) });
+                return { images };
+            } finally {
+                mat.uniforms.uMode.value = savedMode;
+                mat.uniforms.uSeamGuides.value = savedGuides;
+                mat.uniforms.uAlignmentMarkers.value = savedMarkers;
+                renderer.setPixelRatio(pixelRatio);
+                renderer.setSize(size.x, size.y, false);
+                renderer.render(scene, camera);
+            }
+        },
         captureDiagnosticFrames: () => {
+            const mat = materialRef.current;
             const frontVid = frontVideoRef.current;
             const backVid = backVideoRef.current;
             const renderer = rendererRef.current;
             const scene = sceneRef.current;
             const camera = cameraRef.current;
-            if (!frontVid || !backVid || !renderer || !scene || !camera) {
+            if (!mat || !frontVid || !backVid || !renderer || !scene || !camera) {
                 return null;
             }
             const captureLens = (video: HTMLVideoElement): string => {
@@ -726,10 +986,19 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
             const frontDataUrl = captureLens(frontVid);
             const backDataUrl = captureLens(backVid);
 
-            renderer.render(scene, camera);
-            const stitchedDataUrl = renderer.domElement.toDataURL('image/png');
-
-            return { frontDataUrl, backDataUrl, stitchedDataUrl };
+            const savedMarkers = mat.uniforms.uAlignmentMarkers.value as boolean;
+            mat.uniforms.uAlignmentMarkers.value = false;
+            const savedGuides = mat.uniforms.uSeamGuides.value as boolean;
+            mat.uniforms.uSeamGuides.value = false;
+            try {
+                renderer.render(scene, camera);
+                const stitchedDataUrl = renderer.domElement.toDataURL('image/png');
+                return { frontDataUrl, backDataUrl, stitchedDataUrl };
+            } finally {
+                mat.uniforms.uAlignmentMarkers.value = savedMarkers;
+                mat.uniforms.uSeamGuides.value = savedGuides;
+                renderer.render(scene, camera);
+            }
         },
     }));
 
@@ -826,9 +1095,17 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
                 uBackTex: { value: backTex },
                 uGyroQuat: { value: new THREE.Vector4(0, 0, 0, 1) },
                 uMode: { value: mode === 'equirect' ? 0 : 1 },
+                uSeamGuides: { value: seamGuides },
+                uAlignmentMarkers: { value: false },
+                uFrontMarkers: { value: Array.from({ length: 8 }, () => new THREE.Vector2(-1, -1)) },
+                uBackMarkers: { value: Array.from({ length: 8 }, () => new THREE.Vector2(-1, -1)) },
+                uMarkerColors: { value: MARKER_COLORS.map((color) => new THREE.Color(color)) },
                 uCamEuler: { value: new THREE.Vector3(0, 0, 0) },
                 uCamFovRad: { value: camStateRef.current.fovRad },
                 uAspect: { value: container.clientWidth / Math.max(container.clientHeight, 1) },
+                uCalibrated: { value: false },
+                uFrontPoly: { value: new THREE.Vector4(1, 0, 0, 0) },
+                uBackPoly: { value: new THREE.Vector4(1, 0, 0, 0) },
                 uLensFovRad: { value: THREE.MathUtils.degToRad(calibration.lensFovDeg) },
                 uFeatherDeg: { value: calibration.featherDeg },
                 uBackEulerOffset: { value: new THREE.Vector3(0, 0, 0) },
@@ -869,8 +1146,8 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
             // Keep GPBK synced without repeatedly resetting the decoder while
             // seeking; the tmcd start-frame offset shifts the target so both
             // lenses show the same instant.
-            const targetBack = targetBackTime(frontVid.currentTime);
-            if (!frontVid.paused && !backVid.seeking && Math.abs(frontVid.currentTime - targetBack) > 0.25) {
+            const targetBack = targetBackTime(timelineTime(frontVid.currentTime));
+            if (!frontVid.paused && !backVid.seeking && Math.abs(backVid.currentTime - targetBack) > 0.08) {
                 backVid.currentTime = targetBack;
             }
 
@@ -886,7 +1163,7 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
             // camera stays wherever the user left it (manual drag/wheel takes over).
             const kfs = keyframesRef.current;
             const currentMode = modeRef.current;
-            const t = frontVid.currentTime;
+            const t = timelineTime(frontVid.currentTime);
             const timeChanged = t !== lastTimeRef.current;
             lastTimeRef.current = t;
 
@@ -904,9 +1181,16 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
             material.uniforms.uCamFovRad.value = cam.fovRad;
 
             if (frontVid.duration) {
-                setDuration(frontVid.duration);
-                setCurrentTime(frontVid.currentTime);
-                onTimeUpdate?.(frontVid.currentTime, frontVid.duration);
+                const commonDuration = Number.isFinite(backVid.duration) ? Math.min(frontVid.duration - frontTrim(), backVid.duration - backTrim()) : frontVid.duration - frontTrim();
+                if (!frontVid.paused && timelineTime(frontVid.currentTime) >= commonDuration) {
+                    frontVid.pause();
+                    backVid.pause();
+                    setIsPlaying(false);
+                }
+                setDuration(commonDuration);
+                setCurrentTime(timelineTime(frontVid.currentTime));
+                setBackCurrentTime(backVid.currentTime);
+                onTimeUpdate?.(timelineTime(frontVid.currentTime), commonDuration);
             }
 
             renderer.render(scene, camera);
@@ -944,11 +1228,9 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
 
         const onLoadedData = () => {
             if (cancelled) return;
-            // Seek just past zero so WKWebView decodes an actual first frame,
-            // not the blank/IDR lead-in that shows as a black preview. The
-            // tmcd offset keeps the initial frames matched too.
-            frontVid.currentTime = 0.05;
-            backVid.currentTime = targetBackTime(0.05);
+            // Map shared timeline zero to each untrimmed source clock.
+            frontVid.currentTime = frontSourceTime(0);
+            backVid.currentTime = targetBackTime(0);
         };
 
         const onSeeked = () => {
@@ -982,6 +1264,13 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
         const mat = materialRef.current;
         if (!mat) return;
         mat.uniforms.uMode.value = mode === 'equirect' ? 0 : 1;
+        mat.uniforms.uSeamGuides.value = seamGuides;
+        const metadataActive = calibration.lensMode === 1 && usableProfile(lensProfile, calibration.lensFovDeg);
+        mat.uniforms.uCalibrated.value = metadataActive;
+        if (metadataActive && lensProfile?.front && lensProfile.back) {
+            mat.uniforms.uFrontPoly.value.fromArray(lensProfile.front.polynomial);
+            mat.uniforms.uBackPoly.value.fromArray(lensProfile.back.polynomial);
+        }
         mat.uniforms.uLensFovRad.value = THREE.MathUtils.degToRad(calibration.lensFovDeg);
         mat.uniforms.uFeatherDeg.value = calibration.featherDeg;
         mat.uniforms.uBackEulerOffset.value.set(
@@ -1000,7 +1289,83 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
         mat.uniforms.uFrontGain.value = calibration.frontGain;
         mat.uniforms.uFrontRgbGain.value.set(calibration.frontRedGain, calibration.frontGreenGain, calibration.frontBlueGain);
         mat.uniforms.uFrontSat.value = calibration.frontSat;
-    }, [mode, calibration]);
+    }, [mode, calibration, seamGuides, lensProfile]);
+
+    useEffect(() => {
+        const mat = materialRef.current;
+        if (!mat) return;
+        mat.uniforms.uAlignmentMarkers.value = hasMarkers;
+        for (let i = 0; i < 8; i++) {
+            const pair = markerPairs[i];
+            mat.uniforms.uFrontMarkers.value[i].set(pair?.front?.[0] ?? -1, pair?.front?.[1] ?? -1);
+            mat.uniforms.uBackMarkers.value[i].set(pair?.back?.[0] ?? -1, pair?.back?.[1] ?? -1);
+            mat.uniforms.uMarkerColors.value[i].set(MARKER_COLORS[pair?.color ?? 0]);
+        }
+    }, [markerPairs, hasMarkers]);
+
+    // Source previews use the same GPU guide projection as the stitch shader.
+    // The underlying videos remain untouched for telemetry/color captures.
+    useEffect(() => {
+        if (!showSourceOverlays) return;
+        const material = materialRef.current;
+        if (!material) return;
+        const previews = [frontGuideCanvasRef.current, backGuideCanvasRef.current].map((canvas, index) => {
+            const video = index === 0 ? frontVideoRef.current : backVideoRef.current;
+            if (!canvas || !video) return null;
+            const renderer = new THREE.WebGLRenderer({ canvas });
+            renderer.setSize(676, 656, false);
+            const previewMaterial = material.clone();
+            previewMaterial.uniforms.uMode.value = index + 2;
+            const geometry = new THREE.PlaneGeometry(2, 2);
+            const scene = new THREE.Scene();
+            scene.add(new THREE.Mesh(geometry, previewMaterial));
+            return { renderer, material: previewMaterial, geometry, scene, video, canvas };
+        });
+        const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+        let frame = 0;
+        const draw = () => {
+            for (const preview of previews) {
+                if (!preview) continue;
+                const { video, canvas, renderer } = preview;
+                const width = video.videoWidth;
+                const height = video.videoHeight;
+                if (!width || !height) continue;
+                // Match both the video element's box and its intrinsic aspect.
+                // The expanded tile is taller than the max-height video; using
+                // the tile bounds shifted the overlay relative to click picks.
+                if (canvas.width !== width || canvas.height !== height) {
+                    renderer.setSize(width, height, false);
+                }
+                const box = video.getBoundingClientRect();
+                const parent = canvas.parentElement!.getBoundingClientRect();
+                canvas.style.inset = 'auto';
+                canvas.style.left = `${box.left - parent.left}px`;
+                canvas.style.top = `${box.top - parent.top}px`;
+                canvas.style.width = `${box.width}px`;
+                canvas.style.height = `${box.height}px`;
+                canvas.style.objectFit = getComputedStyle(video).objectFit;
+                preview.material.uniforms.uTexAspect.value = material.uniforms.uTexAspect.value;
+                preview.material.uniforms.uSeamGuides.value = material.uniforms.uSeamGuides.value;
+                preview.material.uniforms.uAlignmentMarkers.value = material.uniforms.uAlignmentMarkers.value;
+                for (let i = 0; i < 8; i++) {
+                    preview.material.uniforms.uFrontMarkers.value[i].copy(material.uniforms.uFrontMarkers.value[i]);
+                    preview.material.uniforms.uBackMarkers.value[i].copy(material.uniforms.uBackMarkers.value[i]);
+                    preview.material.uniforms.uMarkerColors.value[i].copy(material.uniforms.uMarkerColors.value[i]);
+                }
+                preview.renderer.render(preview.scene, camera);
+            }
+            frame = requestAnimationFrame(draw);
+        };
+        draw();
+        return () => {
+            cancelAnimationFrame(frame);
+            for (const preview of previews) {
+                preview?.geometry.dispose();
+                preview?.material.dispose();
+                preview?.renderer.dispose();
+            }
+        };
+    }, [showSourceOverlays]);
 
     const togglePlay = async () => {
         const f = frontVideoRef.current;
@@ -1008,7 +1373,7 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
         if (!f || !b) return;
         if (f.paused) {
             f.muted = false;
-            b.currentTime = targetBackTime(f.currentTime);
+            b.currentTime = targetBackTime(timelineTime(f.currentTime));
             await Promise.all([f.play(), b.play()]);
             setIsPlaying(true);
         } else {
@@ -1056,7 +1421,7 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
     // camera to that keyframe's framing (the time change re-engages keyframe drive).
     const seekToKeyframe = (time: number) => {
         setCurrentTime(time);
-        if (frontVideoRef.current) frontVideoRef.current.currentTime = time;
+        if (frontVideoRef.current) frontVideoRef.current.currentTime = frontSourceTime(time);
         if (backVideoRef.current) backVideoRef.current.currentTime = targetBackTime(time);
     };
 
@@ -1066,7 +1431,7 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
     // its roll is pinned to 0° so the horizon stays level at that key.
     const addKeyframe = () => {
         const cam = camStateRef.current;
-        const time = frontVideoRef.current?.currentTime ?? currentTime;
+        const time = frontVideoRef.current ? timelineTime(frontVideoRef.current.currentTime) : currentTime;
         const existing = keyframes.find((k) => Math.abs(k.time - time) < KEYFRAME_MERGE_TOL_SEC);
         const horizonLocked = (existing?.horizonLock ?? true) === true;
         const next: CameraKeyframe = {
@@ -1201,12 +1566,57 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
                 className="w-full h-full cursor-grab active:cursor-grabbing"
             />
 
-            {/* Floating front/back lens preview strip. Click either tile to expand
-                into a full-window side-by-side comparison of both lenses; click
-                again, hit the Shrink button, or press Escape to collapse. */}
+            {/* Click a source tile to expand, then pick matching source features.
+                Shrink or Escape returns to the stitched view. */}
             <div className={showExpanded
                 ? 'fixed inset-4 z-50 flex items-center justify-center gap-4 rounded-xl border border-zinc-700 bg-zinc-950/95 p-4 shadow-2xl backdrop-blur-sm transition-all duration-200'
                 : `absolute top-3 left-3 z-20 flex gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950/90 p-1.5 shadow-lg transition-all duration-200 ${showSources ? '' : 'opacity-0 pointer-events-none w-4 h-4'}`}>
+                {showExpanded && <div className="absolute bottom-10 left-1/2 z-20 w-96 max-w-[90%] -translate-x-1/2">
+                    <SyncOffsetControl label="Front" value={calibration.frontSyncSec} onChange={(value) => onSyncOffsetChange?.('frontSyncSec', value)} />
+                    <SyncOffsetControl label="Back" value={calibration.backSyncSec} onChange={(value) => onSyncOffsetChange?.('backSyncSec', value)} />
+                </div>}
+                {(pickingMarkers || showExpanded) && (
+                    <div className={showExpanded
+                        ? 'absolute left-3 top-3 z-10 max-w-[65%] rounded bg-black/80 px-2 py-1 text-xs text-zinc-200'
+                        : 'absolute left-0 top-full mt-1 w-64 rounded bg-black/90 px-2 py-1 text-xs text-zinc-200'}>
+                        Pick the same feature for pair {activeMarkerPair + 1}. Front (+): {frontMarker ? 'set' : 'pick'}; Back (×): {backMarker ? 'set' : 'pick'}.
+                        {showExpanded ? ' Shrink to compare in the stitch. Click a source again to replace its marker.' : ' Markers follow calibration; changing frames clears them.'}
+                        {lensComparison && <p className="mt-1 font-mono text-amber-200">Same-pair RMS: Current {lensComparison.current.toFixed(3)}° · Metadata radial {lensComparison.metadata.toFixed(3)}° (lower is better)</p>}
+                        <div className="mt-2 flex flex-wrap items-center gap-1">
+                            {markerPairs.map((pair, index) => (
+                                <button key={pair.color} aria-pressed={index === activeMarkerPair}
+                                    onClick={() => setActiveMarkerPair(index)}
+                                    style={{ color: MARKER_COLORS[pair.color] }}
+                                    className={`rounded border px-2 py-1 ${index === activeMarkerPair ? 'border-white bg-zinc-700' : 'border-zinc-600 bg-zinc-900'}`}>
+                                    {index + 1}{pair.front && pair.back ? ' ✓' : ' …'}
+                                </button>
+                            ))}
+                            <button disabled={markerPairs.length >= 8} className="rounded bg-zinc-700 px-2 py-1 disabled:opacity-40" onClick={() => {
+                                const color = MARKER_COLORS.findIndex((_, index) => !markerPairs.some((pair) => pair.color === index));
+                                if (color < 0) return;
+                                setMarkerPairs((pairs) => [...pairs, emptyMarkerPair(color)]);
+                                setActiveMarkerPair(markerPairs.length);
+                            }}>+ Pair</button>
+                            <button className="rounded bg-zinc-700 px-2 py-1" onClick={() => {
+                                setMarkerPairs((pairs) => pairs.length === 1 ? [emptyMarkerPair()] : pairs.filter((_, index) => index !== activeMarkerPair));
+                                setActiveMarkerPair(0);
+                            }}>Remove Pair</button>
+                        </div>
+                        <label className="mt-2 flex items-center gap-1">
+                            <input type="checkbox" checked={fitFov} onChange={(event) => setFitFov(event.target.checked)} />
+                            Fit lens FOV too (4+ pairs across both seams)
+                        </label>
+                        <p className="mt-1 text-zinc-400">Parallax cannot be disabled. Pick distant, stationary features at varied heights.</p>
+                        {fitError && <p role="alert" className="mt-1 text-red-300">{fitError}</p>}
+                        {markerFit && (
+                            <div role="status" className="mt-2 space-y-1">
+                                <p>Angular RMS: {markerFit.result.beforeDeg.toFixed(3)}° → {markerFit.result.afterDeg.toFixed(3)}° · {markerFit.result.applied ? 'Applied' : 'Not applied: no improvement'}</p>
+                                <p className="text-zinc-400">Last fit: {markerFit.result.pairErrors.map((error, index) => `Pair ${markerFit.ids[index]}: ${error.beforeDeg.toFixed(2)}° → ${error.afterDeg.toFixed(2)}°`).join('; ')}</p>
+                                {markerFit.result.afterDeg > 0.5 && <p className="text-amber-300">Residual mismatch remains. Check pair placement, timing, lens distortion, or parallax; a rotation may not align every depth.</p>}
+                            </div>
+                        )}
+                    </div>
+                )}
                 {showExpanded && (
                     <button
                         onClick={() => setExpandedSources(false)}
@@ -1218,7 +1628,7 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
                 )}
                 <div
                     className={showExpanded ? 'relative flex h-full flex-1 cursor-pointer' : 'relative shrink-0 cursor-pointer'}
-                    onClick={() => setExpandedSources((v) => !v)}
+                    onClick={(event) => pickSourceMarker(event, false)}
                 >
                     <video
                         ref={frontVideoRef}
@@ -1230,13 +1640,15 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
                             console.error('Front video load error:', err);
                         }}
                     />
-                    <span className="absolute left-1 top-1 rounded bg-black/70 px-1.5 py-px text-xs font-semibold tracking-wider text-zinc-300">
+                    {showSourceOverlays && <canvas ref={frontGuideCanvasRef} className={`pointer-events-none absolute inset-0 h-full w-full rounded ${showExpanded ? 'object-contain' : 'object-cover'}`} />}
+                    <span className={`absolute left-1 ${showExpanded ? 'bottom-1' : 'top-1'} rounded bg-black/70 px-1.5 py-px text-xs font-semibold tracking-wider text-zinc-300`}>
                         FRONT
+                        {showExpanded && <span className="ml-2 font-mono font-normal normal-case">Source {formatSourceTime(frontSourceTime(currentTime) + sourceClockOffsets.front)} · Preview {formatSourceTime(currentTime)}</span>}
                     </span>
                 </div>
                 <div
                     className={showExpanded ? 'relative flex h-full flex-1 cursor-pointer' : 'relative shrink-0 cursor-pointer'}
-                    onClick={() => setExpandedSources((v) => !v)}
+                    onClick={(event) => pickSourceMarker(event, true)}
                 >
                     <video
                         ref={backVideoRef}
@@ -1248,8 +1660,10 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
                             console.error('Back video load error:', err);
                         }}
                     />
-                    <span className="absolute left-1 top-1 rounded bg-black/70 px-1.5 py-px text-xs font-semibold tracking-wider text-zinc-300">
+                    {showSourceOverlays && <canvas ref={backGuideCanvasRef} className={`pointer-events-none absolute inset-0 h-full w-full rounded ${showExpanded ? 'object-contain' : 'object-cover'}`} />}
+                    <span className={`absolute left-1 ${showExpanded ? 'bottom-1' : 'top-1'} rounded bg-black/70 px-1.5 py-px text-xs font-semibold tracking-wider text-zinc-300`}>
                         BACK
+                        {showExpanded && <span className="ml-2 font-mono font-normal normal-case">Source {formatSourceTime(backCurrentTime + sourceClockOffsets.back)} · Preview {formatSourceTime(currentTime)}</span>}
                     </span>
                 </div>
             </div>
@@ -1282,6 +1696,45 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
                 >
                     Sources
                 </button>
+
+                <button
+                    aria-pressed={pickingMarkers}
+                    onClick={() => {
+                        const next = !pickingMarkers;
+                        setPickingMarkers(next);
+                        if (next) {
+                            frontVideoRef.current?.pause();
+                            backVideoRef.current?.pause();
+                            setIsPlaying(false);
+                            setShowSources(true);
+                            setExpandedSources(true);
+                        }
+                    }}
+                    title="Pause and pick matching features in each source lens; each pair has its own color"
+                    className={`shrink-0 rounded px-2 py-1 text-xs ${pickingMarkers ? 'bg-cyan-900 text-cyan-200' : 'bg-zinc-800 text-zinc-300'}`}
+                >
+                    Paired Markers
+                </button>
+                {hasMarkers && (
+                    <button className="shrink-0 rounded bg-zinc-800 px-2 py-1 text-xs text-zinc-300" onClick={() => {
+                        setMarkerPairs([emptyMarkerPair()]);
+                        setActiveMarkerPair(0);
+                        setMarkerTime(null);
+                    }}>Clear Markers</button>
+                )}
+
+                <button onClick={fitMarkers}
+                    disabled={aligningMarkers || !onFitCalibration || markerPairs.filter((pair) => pair.front && pair.back).length < 2}
+                    title="Numerically fit lens rotation to complete pairs; apply only if angular RMS decreases"
+                    className="shrink-0 rounded bg-emerald-700 px-2 py-1 text-xs disabled:bg-zinc-800 disabled:text-zinc-500"
+                >Fit Markers</button>
+
+                <button
+                    onClick={onAlignMarkers}
+                    disabled={aligningMarkers || !onAlignMarkers || !markerPairs.some((pair) => pair.front && pair.back)}
+                    title="Send marked 360 and source images plus calibration to the AI vision model to align matching pairs"
+                    className="shrink-0 rounded bg-blue-600 px-2 py-1 text-xs disabled:bg-zinc-800 disabled:text-zinc-500"
+                >{aligningMarkers ? 'Aligning…' : 'AI Match Markers'}</button>
 
                 <div className="relative flex-1">
                     {/* Keyframe Lane: a dedicated track above the scrubber with a

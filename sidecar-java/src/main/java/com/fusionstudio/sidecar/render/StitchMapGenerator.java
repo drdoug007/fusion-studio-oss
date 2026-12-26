@@ -1,5 +1,6 @@
 package com.fusionstudio.sidecar.render;
 
+import com.fusionstudio.sidecar.gpmf.FusionCalibration;
 import java.io.BufferedOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -64,8 +65,10 @@ public final class StitchMapGenerator {
 
     private StitchMapGenerator() {}
 
-    public static MapFiles generateOrGetCached(int outW, int outH, Calibration cal) throws IOException {
-        Path dir = cacheDir(outW, outH, cal);
+    public static MapFiles generateOrGetCached(int outW, int outH, Calibration cal, FusionCalibration.Profile profile) throws IOException {
+        Path dir = cacheDir(outW, outH, cal, profile);
+        if (profile != null && cal.lensFovDeg() / 2 > Math.min(profile.front().maxHalfFovDeg(), profile.back().maxHalfFovDeg()))
+            throw new IOException("FOV exceeds metadata radial domain");
         boolean edgeLift = cal.edgeLift() > 0.0;
         String[] names = edgeLift
                 ? new String[] {"frontX.pgm", "frontY.pgm", "backX.pgm", "backY.pgm", "alpha.pgm", "frontLift.pgm", "backLift.pgm"}
@@ -134,8 +137,8 @@ public final class StitchMapGenerator {
 
                         matVec(backRot, rayWorld, rayBack);
 
-                        projectFisheye(rayWorld, maxHalfFov, cal.frontRadius(), cal.frontCenterX(), cal.frontCenterY(), frontUv);
-                        projectFisheye(rayBack, maxHalfFov, cal.backRadius(), cal.backCenterX(), cal.backCenterY(), backUv);
+                        projectFisheye(rayWorld, maxHalfFov, cal.frontRadius(), cal.frontCenterX(), cal.frontCenterY(), frontUv, profile == null ? null : profile.front());
+                        projectFisheye(rayBack, maxHalfFov, cal.backRadius(), cal.backCenterX(), cal.backCenterY(), backUv, profile == null ? null : profile.back());
 
                         writeU16(fxRow, x, toCoord(frontUv[0], SRC_W));
                         writeU16(fyRow, x, toCoord(1.0 - frontUv[1], SRC_H));
@@ -181,9 +184,9 @@ public final class StitchMapGenerator {
 
     private static void projectFisheye(
             double[] dir, double maxHalfFov, double radius,
-            double centerX, double centerY, double[] outUv) {
+            double centerX, double centerY, double[] outUv, FusionCalibration.Lens lens) {
         double alpha = Math.min(Math.acos(clamp(dir[2], -1.0, 1.0)), maxHalfFov);
-        double r = (alpha / maxHalfFov) * radius;
+        double r = (lens == null ? alpha / maxHalfFov : lens.normalizedRadius(alpha, maxHalfFov)) * radius;
         double ang = Math.atan2(dir[1], dir[0]);
         outUv[0] = centerX + r * Math.cos(ang);
         outUv[1] = centerY + r * Math.sin(ang) * TEX_ASPECT;
@@ -268,7 +271,7 @@ public final class StitchMapGenerator {
         return os;
     }
 
-    private static Path cacheDir(int outW, int outH, Calibration cal) {
+    private static Path cacheDir(int outW, int outH, Calibration cal, FusionCalibration.Profile profile) {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
             String key = String.join("|",
@@ -279,7 +282,7 @@ public final class StitchMapGenerator {
                     String.valueOf(cal.frontCenterX()),
                     String.valueOf(cal.frontCenterY()), String.valueOf(cal.backCenterX()),
                     String.valueOf(cal.backCenterY()), String.valueOf(cal.frontRadius()),
-                    String.valueOf(cal.backRadius()));
+                    String.valueOf(cal.backRadius()), profile == null ? "nominal" : "radial-candidate-v1|" + profile.fingerprint());
             byte[] digest = md.digest(key.getBytes(StandardCharsets.UTF_8));
             return Path.of(System.getProperty("java.io.tmpdir"), "fusion_maps_" + HexFormat.of().formatHex(digest, 0, 8));
         } catch (NoSuchAlgorithmException e) {

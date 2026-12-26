@@ -7,6 +7,7 @@ import com.fusionstudio.sidecar.gpmf.GpmfExtractor.TelemetryData;
 import com.fusionstudio.sidecar.gpmf.MadgwickAHRS;
 import com.fusionstudio.sidecar.gpmf.MadgwickAHRS.OrientationSample;
 import com.fusionstudio.sidecar.render.StitchMapGenerator;
+import com.fusionstudio.sidecar.gpmf.FusionCalibration;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
@@ -69,6 +70,11 @@ public final class Main {
     private static final ReentrantLock MTP_LOCK = new ReentrantLock();
 
     public static void main(String[] args) throws Exception {
+        if (args.length == 2 && "--inspect-calibration".equals(args[0])) {
+            var profile = FusionCalibration.read(Path.of(args[1]));
+            System.out.println(Json.write(profile.map(FusionCalibration.Profile::json).orElse(Map.of("available", false))));
+            return;
+        }
         // CLI test mode: --dump-gpmf /path/to/GPFR0001.MP4
         if (args.length >= 2 && "--dump-gpmf".equals(args[0])) {
             Path mp4 = Path.of(args[1]);
@@ -87,6 +93,7 @@ public final class Main {
         server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
 
         server.createContext("/health", Main::handleHealth);
+        server.createContext("/lens-calibration", Main::handleLensCalibration);
         server.createContext("/scan", Main::handleScan);
         server.createContext("/telemetry", Main::handleTelemetry);
         server.createContext("/export", Main::handleExport);
@@ -103,9 +110,12 @@ public final class Main {
         server.createContext("/devices", Main::handleDevices);
         server.createContext("/import-device", Main::handleImportDevice);
 
+        McpServer mcp = new McpServer();
+        server.createContext("/mcp-control", mcp::control);
         server.start();
         int port = server.getAddress().getPort();
         // Tauri listens on stdout for this exact handshake line
+        System.out.println("UI_AUTH:" + ApiSecurity.UI_TOKEN);
         System.out.println("READY:" + port);
         System.out.flush();
     }
@@ -556,7 +566,9 @@ public final class Main {
 
         try {
             // Hash the pair from + back to get a deterministic proxy directory name
-            String key = front + "|" + back;
+            String key = "sync-v4|" + front + "|" + back;
+            double syncOffset = 0; // Untrimmed proxies allow immediate manual sync without re-encoding.
+            double sourceOffset = 0;
             byte[] hashBytes = MessageDigest.getInstance("SHA-256").digest(key.getBytes(StandardCharsets.UTF_8));
             StringBuilder hex = new StringBuilder();
             for (int i = 0; i < 6; i++) {
@@ -574,16 +586,16 @@ public final class Main {
             if (needFront || needBack) {
                 Files.createDirectories(dir);
                 String ffmpegBin = Files.exists(Path.of("/opt/homebrew/bin/ffmpeg")) ? "/opt/homebrew/bin/ffmpeg" : "ffmpeg";
-                // GoPro writes a low-bitrate .LRV preview beside each .MP4 clip;
-                // encode the proxy from it when present so ffmpeg never decodes
-                // the multi-gigabyte 5.2K master.
-                String frontSrc = resolveProxySource(front);
-                String backSrc = resolveProxySource(back);
+                // Decode with ffmpeg from the masters: sibling LRVs have independent
+                // timecode origins and cannot inherit the masters' frame seeks.
+                // Only the scaled, encoded proxy enters the frontend.
+                String frontSrc = front;
+                String backSrc = back;
                 Process pFront = null;
                 Process pBack = null;
                 if (needFront) {
                     pFront = new ProcessBuilder(
-                            ffmpegBin, "-y", "-i", frontSrc,
+                            ffmpegBin, "-y", "-ss", String.format(Locale.ROOT, "%.9f", TimecodeSync.sourceTime(0, syncOffset, false)), "-i", frontSrc,
                             "-vf", "scale=1024:1024", "-pix_fmt", "yuv420p",
                             "-c:v", "hevc_videotoolbox", "-b:v", "6M", "-tag:v", "hvc1",
                             "-c:a", "aac", "-b:a", "128k",
@@ -592,7 +604,7 @@ public final class Main {
                 }
                 if (needBack) {
                     pBack = new ProcessBuilder(
-                            ffmpegBin, "-y", "-i", backSrc,
+                            ffmpegBin, "-y", "-ss", String.format(Locale.ROOT, "%.9f", TimecodeSync.sourceTime(0, syncOffset, true)), "-i", backSrc,
                             "-vf", "scale=1024:1024", "-pix_fmt", "yuv420p",
                             "-c:v", "hevc_videotoolbox", "-b:v", "6M", "-tag:v", "hvc1",
                             "-an",
@@ -619,6 +631,8 @@ public final class Main {
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("front", frontProxy.toString());
             result.put("back", backProxy.toString());
+            result.put("frontStartSec", TimecodeSync.sourceTime(0, sourceOffset, false));
+            result.put("backStartSec", TimecodeSync.sourceTime(0, sourceOffset, true));
             sendJson(ex, 200, Json.write(result));
         } catch (Exception e) {
             sendJson(ex, 500, "{\"error\":\"" + escapeJson(e.getMessage()) + "\"}");
@@ -629,20 +643,6 @@ public final class Main {
     // extension swapped for .LRV/.lrv) over the multi-gigabyte .MP4 master,
     // since it carries the same frames at far lower bitrate. Falls back to the
     // original path when no preview exists.
-    private static String resolveProxySource(String mp4Path) {
-        String name = Path.of(mp4Path).getFileName().toString();
-        String candidate = null;
-        if (name.endsWith(".MP4")) {
-            candidate = mp4Path.substring(0, mp4Path.length() - 4) + ".LRV";
-        } else if (name.endsWith(".mp4")) {
-            candidate = mp4Path.substring(0, mp4Path.length() - 4) + ".lrv";
-        }
-        if (candidate != null && Files.isRegularFile(Path.of(candidate))) {
-            return candidate;
-        }
-        return mp4Path;
-    }
-
     // GET /proxy-cache
     // Reports the disk footprint of generated proxies: total bytes and regular-file
     // count across ${java.io.tmpdir}/fusion_proxies (0/0 when the dir is absent).
@@ -790,7 +790,7 @@ public final class Main {
     // resolution as clipConfigPath. Falls back to ~/.config/fusionstudio/prepared/
     // when the footage location is missing or read-only.
     private static PreparedPaths preparedPaths(String front, String back) {
-        String hash = sha256Hex12(front + "|" + back);
+        String hash = sha256Hex12("sync-v4|" + front + "|" + back);
         Path root = null;
         try {
             Path parent = Path.of(front).toAbsolutePath().getParent();
@@ -876,9 +876,9 @@ public final class Main {
 
     // Pulls one 256x256 rgb24 frame at t=2s out of the clip as raw bytes on
     // stdout — the same mid-clip frame the autoBalance medians are measured from.
-    private static byte[] extractBalanceFrame(String ffmpegBin, String input) throws IOException {
+    private static byte[] extractBalanceFrame(String ffmpegBin, String input, double sourceSec) throws IOException {
         Process p = new ProcessBuilder(
-                ffmpegBin, "-y", "-ss", "2", "-i", input,
+                ffmpegBin, "-y", "-ss", String.format(Locale.ROOT, "%.9f", sourceSec), "-i", input,
                 "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "256x256", "-frames:v", "1", "-"
         ).redirectErrorStream(false).start();
         byte[] frame = p.getInputStream().readAllBytes();
@@ -940,9 +940,9 @@ public final class Main {
     // colorchannelmixer gains ({front, back} per channel), or null when either
     // frame carries no well-exposed pixels (the caller keeps the unbalanced
     // chain in that case).
-    private static BalanceGains computeAutoBalance(String ffmpegBin, String front, String back) throws IOException {
-        LensStats f = lensStatsFromFrame(extractBalanceFrame(ffmpegBin, front));
-        LensStats b = lensStatsFromFrame(extractBalanceFrame(ffmpegBin, back));
+    private static BalanceGains computeAutoBalance(String ffmpegBin, String front, String back, double frontStart, double backStart) throws IOException {
+        LensStats f = lensStatsFromFrame(extractBalanceFrame(ffmpegBin, front, 2 + frontStart));
+        LensStats b = lensStatsFromFrame(extractBalanceFrame(ffmpegBin, back, 2 + backStart));
         if (f.medLuma() <= 0.0 || b.medLuma() <= 0.0) {
             return null;
         }
@@ -1113,10 +1113,10 @@ public final class Main {
             PreparedPaths prepared = preparedPaths(front, back);
             Files.createDirectories(prepared.front().getParent());
 
-            // Automatic tmcd timecode sync: shift the back input so both prepared
-            // outputs start on the same global frame when the offset exceeds 1 ms.
-            double backOffsetSec = GpmfExtractor.extractBackOffsetSec(Path.of(front), Path.of(back));
-            boolean shiftBack = Math.abs(backOffsetSec) > 0.001;
+            double frontStart = TimecodeSync.sourceStart(payload, false);
+            double backStart = TimecodeSync.sourceStart(payload, true);
+            // Keep prepared files untrimmed so the per-clip offset remains editable.
+            double backOffsetSec = 0; // Preserve original source clocks in prepared files.
 
             String ffmpegBin = Files.exists(Path.of("/opt/homebrew/bin/ffmpeg")) ? "/opt/homebrew/bin/ffmpeg" : "ffmpeg";
             String chain = preprocessFilterChain(denoise, sharpen, resolution);
@@ -1129,7 +1129,7 @@ public final class Main {
             String backChain = chain;
             if (autoBalance) {
                 try {
-                    BalanceGains balance = computeAutoBalance(ffmpegBin, front, back);
+                    BalanceGains balance = computeAutoBalance(ffmpegBin, front, back, frontStart, backStart);
                     if (balance != null) {
                         frontChain = balance.frontFilter() + "," + chain;
                         backChain = balance.backFilter() + "," + chain;
@@ -1144,19 +1144,18 @@ public final class Main {
             // Encode both lenses concurrently (mirrors /proxy): two VideoToolbox
             // sessions run in parallel since they write to different outputs.
             Process pFront = new ProcessBuilder(
-                    ffmpegBin, "-y", "-i", front,
+                    ffmpegBin, "-y", "-ss", String.format(Locale.ROOT, "%.9f", TimecodeSync.sourceTime(0, backOffsetSec, false)), "-i", front,
                     "-vf", frontChain, "-pix_fmt", "yuv420p",
                     "-c:v", "hevc_videotoolbox", "-b:v", "45M", "-tag:v", "hvc1", "-an",
+                    "-map_metadata", "-1", "-write_tmcd", "0",
                     prepared.front().toString()
             ).redirectErrorStream(true).start();
             List<String> backCmd = new ArrayList<>(List.of(ffmpegBin, "-y"));
-            if (shiftBack) {
-                backCmd.add("-itsoffset");
-                backCmd.add(String.format(Locale.ROOT, "%.4f", backOffsetSec));
-            }
-            backCmd.addAll(List.of("-i", back,
+            TimecodeSync.addInput(backCmd, back, 0, backOffsetSec, true);
+            backCmd.addAll(List.of(
                     "-vf", backChain, "-pix_fmt", "yuv420p",
                     "-c:v", "hevc_videotoolbox", "-b:v", "45M", "-tag:v", "hvc1", "-an",
+                    "-map_metadata", "-1", "-write_tmcd", "0",
                     prepared.back().toString()));
             Process pBack = new ProcessBuilder(backCmd).redirectErrorStream(true).start();
 
@@ -1333,7 +1332,7 @@ public final class Main {
     // Optional range trimming: startSec / endSec (seconds) trim the output via
     // fast keyframe-accurate input seeking on every input plus an output duration.
     // Optional resolution: width / height (pixels, default 3840x1920).
-    // Optional skipTimecodeSync=true: skip the tmcd -itsoffset when the sources
+    // Optional syncOffsetSec controls the manual per-source seek correction.
     // are the already-synced prepared pair.
     // Optional stabilize=true: bake the Madgwick gyro orientation into a 30 fps
     // v360 reset_rot sendcmd script so the exported equirect is horizon-leveled
@@ -1374,9 +1373,11 @@ public final class Main {
             TrimRange range = parseTrimRange(startSec, endSec);
 
             if (stabilize) {
+                String originalFront = params.getOrDefault("sourceFront", front);
+                String originalBack = params.getOrDefault("sourceBack", back);
                 TelemetryData telemetry;
                 try {
-                    telemetry = new GpmfExtractor().extract(Path.of(front));
+                    telemetry = new GpmfExtractor().extract(Path.of(originalFront));
                 } catch (IllegalArgumentException e) {
                     throw new IOException("Stabilization requested but no GPMF telemetry track was found in the front clip");
                 }
@@ -1385,21 +1386,22 @@ public final class Main {
                     throw new IOException("Stabilization requested but no gyro samples were found in the front clip");
                 }
                 stabFile = Files.createTempFile("fusion_stab_", ".txt");
-                Files.writeString(stabFile, buildStabilizeScript(orientations, range.startSec(), range.endSec()));
+                double frontTrim = TimecodeSync.sourceStart(params, false);
+                Files.writeString(stabFile, buildStabilizeScript(orientations, range.startSec() + frontTrim,
+                        Double.isNaN(range.endSec()) ? Double.NaN : range.endSec() + frontTrim));
             }
 
             String bitrate = Math.max(20, Math.round((width * (long) height) / 122880.0)) + "M";
             var cal = parseCalibration(params);
-            var maps = StitchMapGenerator.generateOrGetCached(width, height, cal);
+            var maps = StitchMapGenerator.generateOrGetCached(width, height, cal, requestedLensCalibration(params));
 
             String ffmpegBin = Files.exists(Path.of("/opt/homebrew/bin/ffmpeg")) ? "/opt/homebrew/bin/ffmpeg" : "ffmpeg";
-            String wavPath = findMatchingWav(back);
-            String backItsoffset = skipTimecodeSyncParam(params) ? null : backItsoffsetArg(front, back);
+            String wavPath = findMatchingWav(params.getOrDefault("sourceBack", back));
             List<String> cmd = new ArrayList<>();
             cmd.add(ffmpegBin);
             cmd.add("-y");
             // Inputs 0 and 1: front and back MP4 (with optional -ss seeking)
-            addSeekAndInputs(cmd, startSec, front, back, null, backItsoffset);
+            addSeekAndInputs(cmd, startSec, front, back, null, params);
             // Inputs 2..6: precomputed stitch remap & feather PGMs
             cmd.add("-i"); cmd.add(maps.frontX().toString());
             cmd.add("-i"); cmd.add(maps.frontY().toString());
@@ -1416,12 +1418,7 @@ public final class Main {
             }
             // Input wavInput (optional): 4-channel ambisonic WAV
             if (wavPath != null) {
-                if (startSec != null && !startSec.isBlank()) {
-                    cmd.add("-ss");
-                    cmd.add(startSec);
-                }
-                cmd.add("-i");
-                cmd.add(wavPath);
+                TimecodeSync.addInputAt(cmd, wavPath, range.startSec() + TimecodeSync.sourceStart(params, true));
             }
             // When stabilizing, the stitched equirect is re-projected through
             // v360 with the sendcmd-driven reset rotation (the same correction
@@ -1443,6 +1440,7 @@ public final class Main {
                 cmd.add("0:a?");
             }
 
+            cmd.add("-shortest");
             cmd.add("-c:v");
             cmd.add("hevc_videotoolbox");
             cmd.add("-b:v");
@@ -1555,16 +1553,15 @@ public final class Main {
 
             String bitrate = Math.max(20, Math.round((width * (long) height) / 122880.0)) + "M";
             var cal = parseCalibration(params);
-            var maps = StitchMapGenerator.generateOrGetCached(3840, 1920, cal);
+            var maps = StitchMapGenerator.generateOrGetCached(3840, 1920, cal, requestedLensCalibration(params));
 
             String ffmpegBin = Files.exists(Path.of("/opt/homebrew/bin/ffmpeg")) ? "/opt/homebrew/bin/ffmpeg" : "ffmpeg";
-            String wavPath = findMatchingWav(back);
-            String backItsoffset = skipTimecodeSyncParam(params) ? null : backItsoffsetArg(front, back);
+            String wavPath = findMatchingWav(params.getOrDefault("sourceBack", back));
             List<String> cmd = new ArrayList<>();
             cmd.add(ffmpegBin);
             cmd.add("-y");
             // Inputs 0 and 1: front and back MP4 (with optional -ss seeking)
-            addSeekAndInputs(cmd, startSec, front, back, null, backItsoffset);
+            addSeekAndInputs(cmd, startSec, front, back, null, params);
             // Inputs 2..6: precomputed stitch remap & feather PGMs
             cmd.add("-i"); cmd.add(maps.frontX().toString());
             cmd.add("-i"); cmd.add(maps.frontY().toString());
@@ -1581,12 +1578,7 @@ public final class Main {
             }
             // Input wavInput (optional): 4-channel ambisonic WAV
             if (wavPath != null) {
-                if (startOffset > 0) {
-                    cmd.add("-ss");
-                    cmd.add(startSec);
-                }
-                cmd.add("-i");
-                cmd.add(wavPath);
+                TimecodeSync.addInputAt(cmd, wavPath, startOffset + TimecodeSync.sourceStart(params, true));
             }
             cmd.add("-filter_complex");
             cmd.add(stitchFilterChain(cal, cal.edgeLift() > 0.0)
@@ -1602,6 +1594,7 @@ public final class Main {
                 cmd.add("0:a?");
             }
 
+            cmd.add("-shortest");
             cmd.add("-c:v");
             cmd.add("hevc_videotoolbox");
             cmd.add("-b:v");
@@ -1841,58 +1834,15 @@ public final class Main {
         return new double[]{Math.toDegrees(yaw), Math.toDegrees(pitch), Math.toDegrees(roll)};
     }
 
-    // -ss and -itsoffset are per-input options, so each must be repeated before the
-    // -i it targets to fast-seek (and time-shift) all inputs to the same start point.
+    // Seek both inputs from their common recording start; reset PTS via input -ss.
     private static void addSeekAndInputs(List<String> cmd, String startSec, String front, String back,
-                                         String wavPath, String backItsoffset) {
-        boolean seek = startSec != null && !startSec.isBlank();
-        if (seek) {
-            cmd.add("-ss");
-            cmd.add(startSec);
-        }
-        cmd.add("-i");
-        cmd.add(front);
-        if (seek) {
-            cmd.add("-ss");
-            cmd.add(startSec);
-        }
-        if (backItsoffset != null) {
-            cmd.add("-itsoffset");
-            cmd.add(backItsoffset);
-        }
-        cmd.add("-i");
-        cmd.add(back);
+                                         String wavPath, Map<String, String> params) {
+        double start = startSec == null || startSec.isBlank() ? 0 : Double.parseDouble(startSec);
+        TimecodeSync.addInputAt(cmd, front, start + TimecodeSync.sourceStart(params, false));
+        TimecodeSync.addInputAt(cmd, back, start + TimecodeSync.sourceStart(params, true));
         if (wavPath != null) {
-            if (seek) {
-                cmd.add("-ss");
-                cmd.add(startSec);
-            }
-            cmd.add("-i");
-            cmd.add(wavPath);
+            TimecodeSync.addInputAt(cmd, wavPath, start + TimecodeSync.sourceStart(params, true));
         }
-    }
-
-    // True when the request carries skipTimecodeSync=true: the sources are the
-    // already-synced prepared pair (which /preprocess time-shifted), so applying
-    // -itsoffset again would shift the back lens twice.
-    private static boolean skipTimecodeSyncParam(Map<String, String> params) {
-        return "true".equalsIgnoreCase(params.get("skipTimecodeSync"));
-    }
-
-    // Automatic tmcd timecode sync: reads the Front/Back start-frame offset and
-    // returns it as an -itsoffset argument (4 decimal places) when it exceeds 1 ms.
-    // Returns null when the offset is negligible or the tmcd metadata is unreadable,
-    // in which case the export runs with no time shift.
-    private static String backItsoffsetArg(String front, String back) {
-        try {
-            double backOffsetSec = GpmfExtractor.extractBackOffsetSec(Path.of(front), Path.of(back));
-            if (Math.abs(backOffsetSec) > 0.001) {
-                return String.format(Locale.ROOT, "%.4f", backOffsetSec);
-            }
-        } catch (IOException ignored) {
-            // corrupt/missing tmcd track: export without an offset correction
-        }
-        return null;
     }
 
     // The parsed and validated optional trim range: startSec defaults to 0 and
@@ -2454,15 +2404,7 @@ public final class Main {
     }
 
     private static boolean handleCorsPreflight(HttpExchange ex) throws IOException {
-        ex.getResponseHeaders().add("Access-Control-Allow-Origin", "*");
-        ex.getResponseHeaders().add("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
-        ex.getResponseHeaders().add("Access-Control-Allow-Headers", "Content-Type");
-        if ("OPTIONS".equalsIgnoreCase(ex.getRequestMethod())) {
-            ex.sendResponseHeaders(204, -1);
-            ex.close();
-            return true;
-        }
-        return false;
+        return ApiSecurity.preflight(ex);
     }
 
     private static void sendJson(HttpExchange ex, int status, String json) throws IOException {
@@ -2713,7 +2655,7 @@ public final class Main {
                 : ",format=rgba[b_eq]";
         return frontFilterHead(cal) + "[2:v][3:v]remap" + frontTail + ";"
                 + "[1:v]" + backColorChain(cal) + "[b_col];[b_col][4:v][5:v]remap" + backTail + ";"
-                + "[b_eq][6:v]alphamerge[b_alpha];[f_eq][b_alpha]overlay=0:0:format=auto";
+                + "[b_eq][6:v]alphamerge[b_alpha];[f_eq][b_alpha]overlay=0:0:format=auto:shortest=1";
     }
 
     // Builds the head of the filter graph for the front lens: a plain "[0:v]"
@@ -2738,6 +2680,33 @@ public final class Main {
             chain.append(String.format(Locale.ROOT, ",eq=saturation=%.3f", cal.backSat()));
         }
         return chain.toString();
+    }
+
+    private static FusionCalibration.Profile readLensPair(Map<String, String> params) throws IOException {
+        String front = params.getOrDefault("sourceFront", params.get("front"));
+        String back = params.getOrDefault("sourceBack", params.get("back"));
+        if (front == null || back == null) throw new IOException("Front and Back original paths are required");
+        var f = FusionCalibration.read(Path.of(front));
+        var b = FusionCalibration.read(Path.of(back));
+        if (f.isEmpty() || b.isEmpty()) throw new IOException("No supported static Fusion lens metadata in both originals");
+        if (!f.get().front().equals(b.get().front()) || !f.get().back().equals(b.get().back())
+                || !f.get().geometry().equals(b.get().geometry())) throw new IOException("Front/Back calibration metadata disagree");
+        return f.get();
+    }
+
+    private static FusionCalibration.Profile requestedLensCalibration(Map<String, String> params) throws IOException {
+        if (!"1".equals(params.get("lensMode"))) return null;
+        return readLensPair(params);
+    }
+
+    private static void handleLensCalibration(HttpExchange ex) throws IOException {
+        if (handleCorsPreflight(ex)) return;
+        if (!"GET".equals(ex.getRequestMethod())) { sendJson(ex, 405, "{}"); return; }
+        try {
+            sendJson(ex, 200, Json.write(readLensPair(parseQuery(ex.getRequestURI().getRawQuery())).json()));
+        } catch (Exception e) {
+            sendJson(ex, 200, Json.write(Map.of("available", false, "status", String.valueOf(e.getMessage()))));
+        }
     }
 
     private static StitchMapGenerator.Calibration parseCalibration(Map<String, String> params) {

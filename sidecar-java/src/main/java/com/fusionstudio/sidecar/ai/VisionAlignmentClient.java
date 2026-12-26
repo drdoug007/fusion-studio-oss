@@ -175,6 +175,19 @@ public final class VisionAlignmentClient {
      */
     private static Object buildUserMessageContent(Map<String, Object> payload, AiConfig cfg) {
         StringBuilder text = new StringBuilder();
+        boolean markerAlignment = Boolean.TRUE.equals(payload.get("markerAlignment"));
+        if (markerAlignment) {
+            text.append("MARKER ALIGNMENT TASK: the images are, in order, the marked current 360 equirectangular stitch, ")
+                    .append("the marked Front fisheye source, and the marked Back fisheye source. ")
+                    .append("Each same-color pair identifies one real feature selected by the user: Front is +, Back is X. ")
+                    .append("Do not confuse these manually placed markers with the synthetic calibration grid. ")
+                    .append("Match all complete pairs by adjusting backYawDeg, backPitchDeg, backRollDeg and, only if justified by multiple pairs, lensFovDeg. ")
+                    .append("Hold the Front lens as the reference. Minimize separation across all pairs; one pair alone cannot determine every parameter. ")
+                    .append("Prefer small changes; do not claim perfect alignment when parallax or conflicting pairs prevent it. ")
+                    .append("Keep featherDeg and every exposure, saturation, and RGB gain exactly unchanged. ")
+                    .append("Marker source UV coordinates use bottom-left origin. Pair IDs, colors, and source UVs: ")
+                    .append(Json.write(payload.get("markerPairs"))).append("\n\n");
+        }
         Object feedback = payload.get("userFeedback");
         String feedbackText = (feedback instanceof String s && !s.isBlank()) ? s.strip() : null;
         if (feedbackText != null) {
@@ -211,7 +224,8 @@ public final class VisionAlignmentClient {
         }
         text.append(Json.write(diagnostics));
 
-        if (!cfg.sendImages()) {
+        // Clicking AI Match Markers explicitly requests a vision transfer.
+        if (!cfg.sendImages() && !markerAlignment) {
             return text.toString();
         }
         List<Object> content = new ArrayList<>();

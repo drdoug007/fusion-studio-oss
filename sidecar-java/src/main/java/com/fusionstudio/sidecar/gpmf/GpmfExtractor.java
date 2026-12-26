@@ -32,11 +32,11 @@ public final class GpmfExtractor {
     }
 
     /**
-     * Automatic tmcd timecode sync: computes the Front/Back start-frame offset in
-     * seconds from each clip's QuickTime timecode track. The offset is
-     * (frontStartFrame - backStartFrame) / fps, clamped to [-1.0, 1.0] so a corrupt
-     * atom can never break playback. Returns 0.0 when either file lacks a readable
-     * tmcd track.
+     * Fusion source seek correction: positive means advance Back, negative
+     * means advance Front. The counter difference is Back minus Front; these
+     * camera counters must not be interpreted as wall-clock recording starts.
+     * Diagnostic only: rendering uses the user's explicit sync setting.
+     * Returns 0.0 when either file lacks a readable tmcd track.
      */
     public static double extractBackOffsetSec(Path frontMp4, Path backMp4) throws IOException {
         TmcdTrack front = readTmcdTrack(frontMp4);
@@ -48,8 +48,8 @@ public final class GpmfExtractor {
         if (!Double.isFinite(fps) || fps <= 0.0) {
             return 0.0;
         }
-        double offsetSec = (front.startFrame - back.startFrame) / fps;
-        return Math.max(-1.0, Math.min(1.0, offsetSec));
+        double offsetSec = (back.startFrame - front.startFrame) / fps;
+        return offsetSec;
     }
 
     private record TmcdTrack(long startFrame, double fps) {}
@@ -170,17 +170,18 @@ public final class GpmfExtractor {
                     }
                     case "stsd" -> {
                         // FullBox header (4) + entry_count (4) + entry_size (4) + format FourCC (4) = 16 bytes
-                        int stsdLen = (int) Math.min(payloadLen, 24);
+                        int stsdLen = (int) Math.min(payloadLen, 40);
                         if (stsdLen >= 16) {
                             ByteBuffer buf = readPayload(ch, box.payloadOffset, stsdLen);
                             buf.position(12);
                             byte[] fmt = new byte[4];
                             buf.get(fmt);
                             track.sampleFormat = new String(fmt, StandardCharsets.US_ASCII);
-                            // tmcd sample entry: timescale at +16 and frame_duration at
-                            // +20 from the box start define the timecode track's fps.
-                            if ("tmcd".equals(track.sampleFormat) && stsdLen >= 24) {
-                                buf.position(8);
+                            // After the stsd header (8), the timecode sample entry
+                            // contains size/format (8), reserved/data reference (8),
+                            // reserved (4), and flags (4), then timescale/duration.
+                            if ("tmcd".equals(track.sampleFormat) && stsdLen >= 40) {
+                                buf.position(32);
                                 track.tmcdTimescale = Integer.toUnsignedLong(buf.getInt());
                                 track.tmcdFrameDuration = Integer.toUnsignedLong(buf.getInt());
                             }
