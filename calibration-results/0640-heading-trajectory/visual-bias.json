@@ -1,0 +1,112 @@
+{
+  "rawBiasRadSec": [
+    -0.0046763641581670885,
+    -0.002656232250661569,
+    0.004155630922794768
+  ],
+  "locallySupported": false,
+  "reasons": [
+    "bias is unstable under training-epoch removal"
+  ],
+  "epochRemovalFits": [
+    {
+      "excludedEpoch": 0,
+      "rawBiasRadSec": [
+        -0.0024094943083108576,
+        -0.0031363957330965736,
+        0.011731536468501662
+      ],
+      "differenceFromAllRadSec": 0.007922348182421914
+    },
+    {
+      "excludedEpoch": 52,
+      "rawBiasRadSec": [
+        -0.00443312373009125,
+        -0.0027378206347220876,
+        0.004915587726107506
+      ],
+      "differenceFromAllRadSec": 0.0008020953267320777
+    },
+    {
+      "excludedEpoch": 66,
+      "rawBiasRadSec": [
+        -0.007353855370686277,
+        -0.001813612328861975,
+        -0.0034422550857358585
+      ],
+      "differenceFromAllRadSec": 0.008099804894215445
+    }
+  ],
+  "comparisons": [
+    {
+      "time": 1.0010000000000001,
+      "end": 1.5015,
+      "training": true,
+      "beforeDeg": 0.229055221152947,
+      "afterDeg": 0.22404984868202138
+    },
+    {
+      "time": 180.01316666666668,
+      "end": 180.51366666666667,
+      "training": false,
+      "beforeDeg": 0.2238794690131143,
+      "afterDeg": 0.10184514851157744
+    },
+    {
+      "time": 180.01316666666668,
+      "end": 181.01416666666668,
+      "training": false,
+      "beforeDeg": 0.4489767821554463,
+      "afterDeg": 0.12084470451982497
+    },
+    {
+      "time": 259.99306666666666,
+      "end": 260.09316666666666,
+      "training": true,
+      "beforeDeg": 0.09940079740875853,
+      "afterDeg": 0.09514641635017505
+    },
+    {
+      "time": 329.9963333333333,
+      "end": 330.0964333333333,
+      "training": true,
+      "beforeDeg": 0.0634197956842724,
+      "afterDeg": 0.028661219059948093
+    },
+    {
+      "time": 329.9963333333333,
+      "end": 330.4968333333333,
+      "training": true,
+      "beforeDeg": 0.3766777301259253,
+      "afterDeg": 0.25688196503608246
+    },
+    {
+      "time": 375.0079666666667,
+      "end": 375.1080666666667,
+      "training": false,
+      "beforeDeg": 0.23156452156280796,
+      "afterDeg": 0.24853865432205602
+    }
+  ],
+  "summary": {
+    "training": {
+      "count": 4,
+      "beforeRmsDeg": 0.22817482098183883,
+      "afterRmsDeg": 0.1775253395134896
+    },
+    "validation": {
+      "count": 3,
+      "beforeRmsDeg": 0.31902157461362246,
+      "afterRmsDeg": 0.17004640501742216
+    }
+  },
+  "productionChanged": false,
+  "limits": "Constant bias is camera/temperature dependent. Four correlated intervals do not establish calibration for other footage. No reference heading or per-frame correction used. Full reference gate still required.",
+  "selectedAxes": [
+    2,
+    -3,
+    -1
+  ],
+  "gyroTimeShiftSec": -0.04,
+  "selectionSource": "calibration-results/0640-motion-baselines-expanded/resolved.json"
+}

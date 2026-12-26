@@ -2,9 +2,18 @@ import itertools
 import unittest
 import numpy as np
 from scipy.spatial.transform import Rotation
-from validate_motion_conventions import kinematic_scores,reference_errors
+from validate_motion_conventions import kinematic_scores,reference_errors,reference_acceptance
 
 class MotionConventionTest(unittest.TestCase):
+    def test_reference_gate_rejects_tilt_only_improvement_missing_times_and_nonfinite_error(self):
+        old=[{'time':t,'orientationErrorDeg':10,'upErrorDeg':5} for t in [0,180,375]]
+        new=[{'time':t,'orientationErrorDeg':8,'upErrorDeg':1} for t in [0,180,375]]
+        self.assertTrue(reference_acceptance(old,new)['passed'])
+        self.assertFalse(reference_acceptance(old,new[:2])['passed'])
+        new[1]['orientationErrorDeg']=11
+        self.assertFalse(reference_acceptance(old,new)['passed'])
+        new[1]['orientationErrorDeg']=float('nan')
+        self.assertFalse(reference_acceptance(old,new)['passed'])
     def test_imu_selection_recovers_signed_axes_from_independent_rotating_gravity(self):
         t=np.arange(0,91,.01)
         rotations=Rotation.from_euler('xyz',np.column_stack([.6*np.sin(.7*t),.7*np.sin(.3*t),.5*np.cos(.8*t)]))

@@ -68,17 +68,49 @@ def reference_errors(candidate: dict, poses: dict) -> dict:
     for time,truth in sorted(poses.items()):
         if time not in [0,180,375]:continue
         predicted=matrix(samples[time]);up=truth.T@np.array([0.,1.,0.])
+        delta=truth@(align@predicted).T
         rows.append({'time':time,'sampleTime':samples[time]['sampleTime'],
             'upErrorDeg':float(np.degrees(np.arccos(np.clip((predicted@up)[1],-1,1)))),
+            'headingResidualDeg':float(np.degrees(np.arctan2(delta[0,2]-delta[2,0],delta[0,0]+delta[2,2]))),
             'orientationErrorDeg':float(np.degrees(Rotation.from_matrix(truth.T@align@predicted).magnitude()))})
     return {'axes':candidate['axes'],'initialHeadingAlignmentDeg':float(np.degrees(heading)),'frames':rows}
+
+
+def reference_acceptance(before: list[dict], after: list[dict]) -> dict:
+    expected={0,180,375}
+    old={row['time']:row for row in before};new={row['time']:row for row in after}
+    if set(old)!=expected or set(new)!=expected or len(before)!=3 or len(after)!=3:
+        return {'passed':False,'reason':'Exactly the frozen 0/180/375 s checkpoints are required','frames':[]}
+    rows=[{'time':t,'oldOrientationDeg':old[t]['orientationErrorDeg'],'newOrientationDeg':new[t]['orientationErrorDeg'],
+        'oldUpDeg':old[t]['upErrorDeg'],'newUpDeg':new[t]['upErrorDeg']} for t in sorted(expected)]
+    passed=all(np.isfinite(row['oldOrientationDeg']) and np.isfinite(row['newOrientationDeg']) and
+        row['newOrientationDeg']<row['oldOrientationDeg'] for row in rows)
+    return {'passed':bool(passed),'criterion':'Lower full orientation error at every frozen checkpoint after one time-zero heading alignment; tilt-only improvement is insufficient.','frames':rows}
 
 
 def main() -> None:
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('motion',type=Path);parser.add_argument('out',type=Path)
     parser.add_argument('--baseline-report',type=Path,help='Legacy-accel report for comparison against the unchanged production convention')
+    parser.add_argument('--selection',type=Path,help='Evaluate only the independently selected visual-motion candidate, without reselecting from reference scores')
     args=parser.parse_args();motion=json.loads(args.motion.read_text())
+    if args.selection:
+        selection=json.loads(args.selection.read_text())
+        if not selection['gyroRanking']:raise ValueError('Visual motion did not support a candidate')
+        chosen=selection['gyroRanking'][0]
+        if abs(motion.get('gyroTimeShiftSec',0)-chosen['gyroTimeShiftSec'])>1e-8:raise ValueError('Candidate gyro timing differs from visual selection')
+        candidate=next(c for c in motion['candidates'] if c['axes']==chosen['axes'])
+        baseline_path=args.baseline_report or Path('calibration-results/0640-motion/legacy.json')
+        baseline=json.loads(baseline_path.read_text())
+        if baseline['accelerometerAxesUsed']!=[2,1,3]:raise ValueError('Baseline is not the unchanged production convention')
+        comparison=reference_errors(candidate,optical_poses())
+        gate=reference_acceptance(baseline['referenceComparisons']['legacy']['frames'],comparison['frames'])
+        report={'selectionSource':str(args.selection),'selectedFromLocalMotion':chosen,
+            'accelerometerAxesUsed':motion['accelerometerAxes'],'referenceComparison':comparison,'acceptance':gate,
+            'gyroTimeShiftSec':motion.get('gyroTimeShiftSec',0),'baselineSource':str(baseline_path),'productionChanged':False,
+            'limits':'No reference-based candidate reselection. Negative sampling shift leaves the first shifted gyro sample after media zero; initial heading is fit once. No runtime correction applied by this diagnostic.'}
+        args.out.parent.mkdir(parents=True,exist_ok=True);args.out.write_text(json.dumps(report,indent=2,allow_nan=False))
+        print(json.dumps(report,indent=2));return
     poses=optical_poses();maps={tuple(c['axes']):c for c in motion['candidates']}
     accel=np.array(motion['accel']);accel_scores=[]
     for candidate in motion['candidates']:

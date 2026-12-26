@@ -5,6 +5,22 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class MotionConventionTest {
+    @Test void denseDiagnosticTimesAreSortedUniqueFiniteAndBounded() {
+        assertArrayEquals(new double[]{0,10,30},MotionConventionValidation.parseSampleTimes("30,0,10,10"));
+        for(String invalid:List.of("NaN","Infinity","-1","86401",""))
+            assertThrows(IllegalArgumentException.class,()->MotionConventionValidation.parseSampleTimes(invalid));
+    }
+    @Test void diagnosticShiftUsesTheSameSamplingDirectionAndPreservesProductionData() {
+        var data=new GpmfExtractor.TelemetryData(List.of(new GpmfExtractor.Vec3Sample(0,1,2,3),new GpmfExtractor.Vec3Sample(.1,4,5,6)),List.of());
+        var shifted=MotionConventionValidation.shiftGyroForDiagnostic(data,-.04);
+        assertEquals(.04,shifted.gyroRadSec().getFirst().timestampSec(),1e-12);
+        assertEquals(0,data.gyroRadSec().getFirst().timestampSec());
+        assertSame(data,MotionConventionValidation.shiftGyroForDiagnostic(data,0));
+        assertSame(data.accelMps2(),shifted.accelMps2());
+        assertEquals(1,MotionConventionValidation.shiftGyroForDiagnostic(data,.04).gyroRadSec().size());
+        for(double invalid:new double[]{Double.NaN,Double.POSITIVE_INFINITY,.3})
+            assertThrows(IllegalArgumentException.class,()->MotionConventionValidation.shiftGyroForDiagnostic(data,invalid));
+    }
     @Test void signedAxesRejectMissingRepeatedOrOutOfRangeChannels() {
         for(int[] axes:List.of(new int[]{0,2,3},new int[]{1,1,3},new int[]{1,-1,3},new int[]{1,2,4},new int[]{Integer.MIN_VALUE,2,3}))
             assertThrows(IllegalArgumentException.class,()->new MadgwickAHRS.SensorAxes(axes[0],axes[1],axes[2]));

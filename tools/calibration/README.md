@@ -1,5 +1,29 @@
 # Read-only Fusion projection validation
 
+The 18-point heading/horizon comparison is documented in
+`calibration-results/0640-heading-trajectory/REPORT.md`, with PNG/SVG plots and
+checkpointed optical observations. `measure_heading_trajectory.py` preserves
+the previously frozen reference poses and removes only one initial heading.
+`fit_visual_gyro_bias.py` tests constant raw gyro bias from independent local
+source-motion intervals; its estimate failed training-epoch stability and was
+not applied. Matplotlib is an offline analysis dependency only.
+
+The expanded static-scene/multiple-baseline experiment is documented in
+`calibration-results/0640-motion-baselines-expanded/REPORT.md`. Its persistent
+collector (`collect_motion_tracks.py`) uses reviewed source-region polygons and
+spatially distributed corners. `resolve_planar_motion.py` retains alternative
+planar motions and resolves only unique cross-lens rotation families. Local
+motion supports a signed-axis/timing candidate, but its frozen full-reference
+comparison fails on heading; no runtime stabilization correction is enabled.
+
+`validate_bearing_motion.py` separates rotation from translation direction using
+the saved source tracks, without decoding footage or rendering panoramas. It
+fits calibrated essential geometry directly to unit bearings, checks positive
+ray depths across the full sphere, and rejects weak-parallax, homography-dominated
+or unstable fits. Training and held-out tracks remain separate. See
+`calibration-results/0640-bearing-motion/REPORT.md` for the experiment, limitations
+and exact command. Improved local geometry alone never enables stabilization.
+
 Short-interval visual/gyro rotation validation is available in
 `validate_visual_motion.py`. It tracks source-image corners with forward/backward
 Lucas–Kanade flow inside previously reference-matched scene regions, converts
