@@ -66,7 +66,12 @@ public final class StitchMapGenerator {
     private StitchMapGenerator() {}
 
     public static MapFiles generateOrGetCached(int outW, int outH, Calibration cal, FusionCalibration.Profile profile) throws IOException {
-        Path dir = cacheDir(outW, outH, cal, profile);
+        return generateOrGetCached(outW, outH, cal, profile, false);
+    }
+
+    public static MapFiles generateOrGetCached(int outW, int outH, Calibration cal, FusionCalibration.Profile profile, boolean absolute) throws IOException {
+        if (absolute && !AbsoluteLensProjection.supported(profile)) throw new IOException("Absolute metadata geometry unavailable");
+        Path dir = cacheDir(outW, outH, cal, profile, absolute);
         if (profile != null && cal.lensFovDeg() / 2 > Math.min(profile.front().maxHalfFovDeg(), profile.back().maxHalfFovDeg()))
             throw new IOException("FOV exceeds metadata radial domain");
         boolean edgeLift = cal.edgeLift() > 0.0;
@@ -92,6 +97,7 @@ public final class StitchMapGenerator {
                     Math.PI + Math.toRadians(cal.backYawDeg()),
                     Math.toRadians(cal.backPitchDeg()),
                     Math.toRadians(cal.backRollDeg()));
+            var absoluteProjection = absolute ? new AbsoluteLensProjection(profile, cal.backYawDeg(), cal.backPitchDeg(), cal.backRollDeg()) : null;
 
             double featherRad = Math.toRadians(cal.featherDeg());
             double blendStart = (Math.PI * 0.5) - (featherRad * 0.5);
@@ -135,15 +141,20 @@ public final class StitchMapGenerator {
                         rayWorld[1] = sinPhi;
                         rayWorld[2] = cosPhi * Math.cos(theta);
 
-                        matVec(backRot, rayWorld, rayBack);
+                        if (absoluteProjection != null) {
+                            absoluteProjection.backRay(rayWorld, rayBack);
+                            absoluteProjection.projectLocal(rayWorld, false, maxHalfFov, cal.frontRadius(), cal.frontCenterX(), cal.frontCenterY(), frontUv);
+                            absoluteProjection.projectLocal(rayBack, true, maxHalfFov, cal.backRadius(), cal.backCenterX(), cal.backCenterY(), backUv);
+                        } else {
+                            matVec(backRot, rayWorld, rayBack);
+                            projectFisheye(rayWorld, maxHalfFov, cal.frontRadius(), cal.frontCenterX(), cal.frontCenterY(), frontUv, profile == null ? null : profile.front());
+                            projectFisheye(rayBack, maxHalfFov, cal.backRadius(), cal.backCenterX(), cal.backCenterY(), backUv, profile == null ? null : profile.back());
+                        }
 
-                        projectFisheye(rayWorld, maxHalfFov, cal.frontRadius(), cal.frontCenterX(), cal.frontCenterY(), frontUv, profile == null ? null : profile.front());
-                        projectFisheye(rayBack, maxHalfFov, cal.backRadius(), cal.backCenterX(), cal.backCenterY(), backUv, profile == null ? null : profile.back());
-
-                        writeU16(fxRow, x, toCoord(frontUv[0], SRC_W));
-                        writeU16(fyRow, x, toCoord(1.0 - frontUv[1], SRC_H));
-                        writeU16(bxRow, x, toCoord(backUv[0], SRC_W));
-                        writeU16(byRow, x, toCoord(1.0 - backUv[1], SRC_H));
+                        writeU16(fxRow, x, absolute ? absoluteCoord(frontUv[0], SRC_W) : toCoord(frontUv[0], SRC_W));
+                        writeU16(fyRow, x, absolute ? absoluteCoord(1.0 - frontUv[1], SRC_H) : toCoord(1.0 - frontUv[1], SRC_H));
+                        writeU16(bxRow, x, absolute ? absoluteCoord(backUv[0], SRC_W) : toCoord(backUv[0], SRC_W));
+                        writeU16(byRow, x, absolute ? absoluteCoord(1.0 - backUv[1], SRC_H) : toCoord(1.0 - backUv[1], SRC_H));
 
 
                         double alphaFront = Math.acos(clamp(rayWorld[2], -1.0, 1.0));
@@ -242,6 +253,11 @@ public final class StitchMapGenerator {
         return (int) Math.round(clamp(uv, 0.0, 1.0) * (srcDim - 1));
     }
 
+    private static int absoluteCoord(double uv, int srcDim) {
+        // Pixel-center texture UV to FFmpeg integer pixel; outside = black remap.
+        return uv<0 || uv>1 ? COORD_MAX : (int)Math.round(clamp(uv*srcDim-0.5,0,srcDim-1));
+    }
+
     // 8-bit encoding of the shader's radial edge lift
     // (1.0 + edgeLift * pow(alpha / (PI/2), 2)) on a 0..2.0 scale, so 128 = 1.0x
     // and 255 = 2.0x (edgeLift 0.5 -> 1.5x -> 191).
@@ -271,7 +287,7 @@ public final class StitchMapGenerator {
         return os;
     }
 
-    private static Path cacheDir(int outW, int outH, Calibration cal, FusionCalibration.Profile profile) {
+    private static Path cacheDir(int outW, int outH, Calibration cal, FusionCalibration.Profile profile, boolean absolute) {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
             String key = String.join("|",
@@ -282,7 +298,7 @@ public final class StitchMapGenerator {
                     String.valueOf(cal.frontCenterX()),
                     String.valueOf(cal.frontCenterY()), String.valueOf(cal.backCenterX()),
                     String.valueOf(cal.backCenterY()), String.valueOf(cal.frontRadius()),
-                    String.valueOf(cal.backRadius()), profile == null ? "nominal" : "radial-candidate-v1|" + profile.fingerprint());
+                    String.valueOf(cal.backRadius()), profile == null ? "nominal" : (absolute ? "absolute-capture-v1|" : "radial-candidate-v1|") + profile.fingerprint());
             byte[] digest = md.digest(key.getBytes(StandardCharsets.UTF_8));
             return Path.of(System.getProperty("java.io.tmpdir"), "fusion_maps_" + HexFormat.of().formatHex(digest, 0, 8));
         } catch (NoSuchAlgorithmException e) {

@@ -15,15 +15,27 @@ at startup, and tokens are kept in memory only.
 The initial tools are:
 
 - `get_state`: selected clip identifier, bounded calibration values, busy status,
-  and the last command result.
+  and the last command result. `state.lensModel` reports `selected`, `effective`,
+  `metadataAvailable`, `metadataUsable`, `maxFovDeg` and `experimental`. This makes
+  a nominal fallback visible when a saved metadata selection cannot be rendered.
 - `capture_previews`: returns labeled MCP image blocks for the current Front,
   Back, and complete equirectangular stitched view, with source timestamps and
   the calibration used. Front/Back are raw preview pixels; stitched includes the
   current calibration and stabilization. Guides and markers are excluded.
   Playback and viewport settings are preserved. Keep the app visible and wait
   for videos to load and finish seeking. Captures time out after four seconds.
+- `set_lens_mode`: `{"mode":"nominal"}` selects the equidistant model;
+  `{"mode":"metadata_radial"}` selects the experimental normalized metadata
+  polynomial. Metadata mode requires a usable profile at the current FOV. The
+  backend checks availability before queuing, and the frontend rechecks the
+  latest profile before applying. Switching back to nominal is always supported
+  when the app is ready. This changes only the lens model and auto-saves it for
+  the selected clip. Confirm `lastCommandResult.applied` before capturing.
 - `set_calibration`: patch FOV, feather, Back yaw/pitch/roll, independent Front/Back
   timing offsets, and Front/Back exposure gains within the app's slider limits.
+  While metadata mode is selected, FOV changes must remain within its domain.
+  Use `set_lens_mode` for model selection; numeric `lensMode` patches are not
+  accepted by `set_calibration`.
   Changes are queued and auto-save through the existing per-clip calibration
   workflow. Poll `get_state` to confirm `lastCommandResult.applied`.
 
@@ -66,3 +78,55 @@ small bounded `set_calibration` adjustment, confirm its command result through
 `get_state`, then capture again. The model should compare the before/after images
 and revert changes that do not improve alignment. Capture itself never changes
 calibration. Existing export and Auto-Align capture paths are unchanged.
+
+For lens-model comparison: save the starting `state.lensModel.selected`, capture
+both modes at the same paused source time, and restore the starting mode if
+there is no clear improvement at both seams. Metadata radial remains experimental;
+selecting it does not apply the unverified factory centers or extrinsics.
+**Copy MCP Config** includes this tool and current lens-model availability.
+
+`set_lens_mode` also accepts `metadata_absolute` (experimental, mode `2`). This
+uses the fixed capture-pixel candidate validated numerically on clip 0640,
+including vertical centers and factory Back rotation. Availability is reported
+as `state.lensModel.absoluteMetadataUsable`; incomplete geometry or unsupported
+FOV rejects the command. Absolute FOV sets cutoff only. Nominal remains the
+default, and mode `1` retains the normalized radial convention. Compare both
+seams at the same paused time and restore the starting mode if it is worse.
+
+Stitched capture metadata now includes `adaptiveSeamPreview`. A true value means
+the user enabled experimental adaptive preview blending; it does not change the
+lens projection or imply that exports use that path. Auto-Align diagnostics keep
+fixed seams. MCP does not gain filesystem or export access.
+
+## Selected-clip preview controls
+
+`set_preview` accepts only `timeSec`, `playing`, and `adaptiveSeams`. These affect
+the current preview, do not auto-save calibration, and cannot open files, choose
+another clip, change sync offsets or affect exports. Numeric times must be finite,
+nonnegative and strictly inside the current clip duration. Unknown fields and
+incorrect boolean types are rejected by both the server and frontend. Adaptive
+enablement requires the available Metadata absolute preview. Busy/stale commands
+are rejected; changing clip/folder revokes access, including folders containing a
+different clip with the same numeric ID.
+
+`get_state` includes `state.preview`: time/duration in seconds, readiness,
+seeking/playback flags, adaptive availability, requested state and actual active
+state. The bridge publishes only those fields, never preview file paths.
+
+For a reproducible paused comparison:
+
+1. Save starting preview and calibration state using `get_state`.
+2. Call `set_preview({"timeSec":180,"playing":false,"adaptiveSeams":false})`.
+   A seek always pauses both sources using their existing independent sync values.
+3. Confirm the command succeeded and `preview.seeking` is false before capturing.
+4. Capture fixed seams, call `set_preview({"adaptiveSeams":true})`, then confirm
+   `preview.adaptiveActive` and capture the same paused time again.
+5. Repeat at supported times inside the reported duration. To inspect motion,
+   call `set_preview({"playing":true})` separately, then pause after observing.
+   A combined seek-and-play command is rejected so clients cannot race decoding.
+6. Restore the starting preview mode/time/playback when finished unless asked
+   to keep an improvement. Sparse still captures alone cannot prove absence of
+   frame-to-frame flicker.
+
+Playback start failures/timeouts pause both sources. These controls are included
+in **Copy MCP Config** after restarting the rebuilt sidecar and enabling MCP again.

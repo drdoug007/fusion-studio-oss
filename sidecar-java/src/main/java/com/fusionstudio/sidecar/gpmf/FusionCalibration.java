@@ -15,8 +15,9 @@ public final class FusionCalibration {
     private static final int MAX_PAYLOAD = 1 << 20;
     private FusionCalibration() {}
 
-    public record Lens(List<Double> polynomial, double centerX, double centerY, double maxHalfFovDeg) {
-        public Lens { polynomial = List.copyOf(polynomial); }
+    public record Lens(List<Double> polynomial, double centerX, double centerY, double maxHalfFovDeg,
+                       Map<String, List<Double>> auxiliary) {
+        public Lens { polynomial = List.copyOf(polynomial); auxiliary = Map.copyOf(auxiliary); }
         public double radial(double angle) {
             return angle * (polynomial.get(0) + angle * (polynomial.get(1)
                     + angle * (polynomial.get(2) + angle * polynomial.get(3))));
@@ -26,15 +27,31 @@ public final class FusionCalibration {
         }
         public Map<String, Object> json() {
             return Map.of("polynomial", polynomial, "centerX", centerX, "centerY", centerY,
-                    "maxHalfFovDeg", maxHalfFovDeg);
+                    "maxHalfFovDeg", maxHalfFovDeg, "auxiliary", auxiliary);
+        }
+    }
+    /** The signed-short WEWC table is retained separately from unverified center/crop transforms. */
+    public record CaptureWidth(int encodedWidth, int captureWidth) {
+        public Map<String,Object> json() {
+            return Map.of("encodedWidth",encodedWidth,"captureWidth",captureWidth,
+                    "widthScale",(double)encodedWidth/captureWidth);
         }
     }
     public record Profile(Lens front, Lens back, Map<String, List<Double>> geometry, String fingerprint) {
         public Profile { geometry = Map.copyOf(geometry); }
+        public List<CaptureWidth> captureWidths() {
+            List<Double> table=geometry.get("WEWC");
+            if (table==null) return List.of();
+            List<CaptureWidth> result=new ArrayList<>();
+            for(int i=0;i<table.size();i+=2) result.add(new CaptureWidth(table.get(i).intValue(),table.get(i+1).intValue()));
+            return List.copyOf(result);
+        }
         public Map<String, Object> json() {
             return Map.of("available", true, "front", front.json(), "back", back.json(),
                     "geometry", geometry, "fingerprint", fingerprint,
-                    "status", "Experimental radial model; absolute crop, centers and extrinsics are not validated or applied.");
+                    "captureWidths", captureWidths().stream().map(CaptureWidth::json).toList(),
+                    "factoryMappingVerified", false,
+                    "status", "Experimental metadata modes. Absolute capture convention validated on clip 0640 against Fusion Studio; CTRX, depth translation and other cameras remain unverified.");
         }
     }
 
@@ -108,7 +125,7 @@ public final class FusionCalibration {
                     name = new String(text, StandardCharsets.UTF_8).replace("\0", "");
                 } else if (entry.key.equals("STRM") && entry.type == 0) {
                     for (Entry field : entries(entry.value)) {
-                        int width = switch (field.type) { case 'd' -> 8; case 'f', 'L' -> 4; case 'S' -> 2; default -> 0; };
+                        int width = switch (field.type) { case 'd' -> 8; case 'f', 'L' -> 4; case 'S', 's' -> 2; default -> 0; };
                         if (width == 0) continue;
                         if (field.value.remaining() % width != 0) throw new IOException("Misaligned numeric calibration field");
                         List<Double> values = new ArrayList<>();
@@ -116,6 +133,7 @@ public final class FusionCalibration {
                             double v = switch (field.type) {
                                 case 'd' -> field.value.getDouble(); case 'f' -> field.value.getFloat();
                                 case 'L' -> Integer.toUnsignedLong(field.value.getInt());
+                                case 's' -> field.value.getShort();
                                 default -> Short.toUnsignedInt(field.value.getShort());
                             };
                             if (!Double.isFinite(v)) throw new IOException("Non-finite calibration value");
@@ -131,6 +149,10 @@ public final class FusionCalibration {
             Lens front = lens(devices.get("Front Lens")), back = lens(devices.get("Back Lens"));
             Map<String, List<Double>> geometry = Objects.requireNonNull(devices.get("Geometry Calibrations"));
             for (String key : List.of("CALW", "CALH", "CAPW", "CAPH")) if (scalar(geometry, key) <= 0) throw new IllegalArgumentException();
+            List<Double> widths=geometry.get("WEWC");
+            if (widths!=null && (widths.isEmpty() || widths.size()%2!=0 || widths.size()>32
+                    || widths.stream().anyMatch(v->v<1 || v>32767 || v!=Math.rint(v))))
+                throw new IllegalArgumentException("Invalid capture width table");
             String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(payload));
             return new Profile(front, back, geometry, hash);
         } catch (Exception e) { throw new IOException("Unsupported or incomplete Fusion calibration", e); }
@@ -144,7 +166,16 @@ public final class FusionCalibration {
     private static Lens lens(Map<String, List<Double>> fields) {
         List<Double> p = fields.get("POLY");
         if (p == null || p.size() != 4) throw new IllegalArgumentException("Expected four Fusion coefficients");
-        Lens lens = new Lens(p, scalar(fields, "CTRX"), scalar(fields, "CTRY"), scalar(fields, "MFOV"));
+        Map<String,List<Double>> auxiliary=new LinkedHashMap<>();
+        for(String key:List.of("LCTO","LCTR","HCTO","HCTR")) {
+            List<Double> values=fields.get(key);
+            if(values!=null) {
+                if(values.size()!=3 || values.stream().anyMatch(v->v<0 || v>65535 || v!=Math.rint(v)))
+                    throw new IllegalArgumentException("Invalid auxiliary lens field");
+                auxiliary.put(key,values);
+            }
+        }
+        Lens lens = new Lens(p, scalar(fields, "CTRX"), scalar(fields, "CTRY"), scalar(fields, "MFOV"), auxiliary);
         if (lens.maxHalfFovDeg < 90 || lens.maxHalfFovDeg > 110 || p.getFirst() <= 0) throw new IllegalArgumentException();
         double previous = 0;
         for (int i = 1; i <= 1024; i++) {

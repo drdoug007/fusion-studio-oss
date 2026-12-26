@@ -7,7 +7,21 @@ import java.util.ArrayList;
 import java.util.List;
 
 public final class MadgwickAHRS {
+    /** Signed one-based raw channel indices; e.g. (2,1,3) is the legacy swap. */
+    public record SensorAxes(int x, int y, int z) {
+        public SensorAxes {
+            if (Math.abs(x)<1 || Math.abs(x)>3 || Math.abs(y)<1 || Math.abs(y)>3 || Math.abs(z)<1 || Math.abs(z)>3
+                    || Math.abs(x)==Math.abs(y) || Math.abs(x)==Math.abs(z) || Math.abs(y)==Math.abs(z))
+                throw new IllegalArgumentException("Expected a signed permutation of three sensor channels");
+        }
+        private float component(Vec3Sample sample,int axis) {
+            float value=switch(Math.abs(axis)) { case 1->sample.x();case 2->sample.y();default->sample.z(); };
+            return axis<0 ? -value : value;
+        }
+    }
+    public static final SensorAxes LEGACY_SENSOR_AXES = new SensorAxes(2,1,3);
 
+    /** Camera body to renderer world, whose vertical axis is +Y. */
     public record OrientationSample(double timestampSec, float w, float x, float y, float z) {}
 
     private final float beta;
@@ -21,26 +35,36 @@ public final class MadgwickAHRS {
     }
 
     public List<OrientationSample> computeOrientations(TelemetryData telemetry) {
+        return computeOrientations(telemetry, LEGACY_SENSOR_AXES, LEGACY_SENSOR_AXES);
+    }
+
+    /** Explicit convention entry point for reproducible motion validation.
+     * The production overload above retains the legacy mapping until a complete
+     * orientation correction passes validation; diagnostics do not change it. */
+    public List<OrientationSample> computeOrientations(TelemetryData telemetry, SensorAxes axes, SensorAxes accelAxes) {
         List<Vec3Sample> gyros = telemetry.gyroRadSec();
         List<Vec3Sample> accels = telemetry.accelMps2();
         List<OrientationSample> out = new ArrayList<>(gyros.size());
 
         if (gyros.isEmpty()) return out;
+        q0=1; q1=q2=q3=0;
+        boolean gravityReferenced=false;
 
-        // GoPro Fusion reports sensor triplets in ZXY axis order. Remap each raw
-        // triplet (v0, v1, v2) -> (x, y, z) = (v1, v0, v2) so the filter sees a
-        // standard right-handed XYZ frame.
+        // Raw stream labels do not establish camera-ray axis signs/handedness.
+        // Apply each explicitly supplied sensor convention independently.
+        // Madgwick's internal world is Z-up; rendering/export use Y-up.
         //
         // Seed the filter from the first accelerometer sample: rotate the measured
         // gravity vector onto the world vertical (0, 0, 1) so the clip opens on a
         // level horizon (zero pitch/roll) at t = 0 instead of slewing down from the sky.
         if (!accels.isEmpty()) {
             Vec3Sample a0 = accels.getFirst();
-            float ax = a0.y();
-            float ay = a0.x();
-            float az = a0.z();
+            float ax = accelAxes.component(a0,accelAxes.x());
+            float ay = accelAxes.component(a0,accelAxes.y());
+            float az = accelAxes.component(a0,accelAxes.z());
             float norm = (float) Math.sqrt(ax * ax + ay * ay + az * az);
-            if (norm > 1e-6f) {
+            if (Float.isFinite(norm) && norm > 1e-6f) {
+                gravityReferenced=true;
                 ax /= norm;
                 ay /= norm;
                 az /= norm;
@@ -55,6 +79,9 @@ public final class MadgwickAHRS {
                     q1 = qx / qNorm;
                     q2 = qy / qNorm;
                     q3 = qz / qNorm;
+                } else {
+                    // Antiparallel to +Z: shortest-arc formula has zero norm.
+                    q0=0; q1=1; q2=0; q3=0;
                 }
             }
         }
@@ -74,12 +101,19 @@ public final class MadgwickAHRS {
 
             if (!accels.isEmpty()) {
                 Vec3Sample a = accels.get(accelIdx);
-                update(g.y(), g.x(), g.z(), a.y(), a.x(), a.z(), dt);
+                update(axes.component(g,axes.x()), axes.component(g,axes.y()), axes.component(g,axes.z()),
+                        accelAxes.component(a,accelAxes.x()), accelAxes.component(a,accelAxes.y()), accelAxes.component(a,accelAxes.z()), dt);
             } else {
-                updateGyroOnly(g.y(), g.x(), g.z(), dt);
+                updateGyroOnly(axes.component(g,axes.x()), axes.component(g,axes.y()), axes.component(g,axes.z()), dt);
             }
 
-            out.add(new OrientationSample(t, q0, q1, q2, q3));
+            if (gravityReferenced) {
+                double[] q=StabilizationFrame.rendererOrientation(q0,q1,q2,q3);
+                out.add(new OrientationSample(t,(float)q[0],(float)q[1],(float)q[2],(float)q[3]));
+            } else {
+                // No absolute vertical available: preserve the first camera frame.
+                out.add(new OrientationSample(t,q0,q1,q2,q3));
+            }
         }
         return out;
     }

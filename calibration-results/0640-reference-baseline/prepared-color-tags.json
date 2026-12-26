@@ -1,0 +1,28 @@
+{
+  "front": {
+    "streams": [
+      {
+        "width": 2704,
+        "height": 2624,
+        "pix_fmt": "yuvj420p",
+        "color_range": "pc",
+        "color_space": "bt709",
+        "color_transfer": "bt709",
+        "color_primaries": "bt709"
+      }
+    ]
+  },
+  "back": {
+    "streams": [
+      {
+        "width": 2704,
+        "height": 2624,
+        "pix_fmt": "yuvj420p",
+        "color_range": "pc",
+        "color_space": "bt709",
+        "color_transfer": "bt709",
+        "color_primaries": "bt709"
+      }
+    ]
+  }
+}

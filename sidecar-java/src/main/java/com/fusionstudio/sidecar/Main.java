@@ -8,6 +8,7 @@ import com.fusionstudio.sidecar.gpmf.MadgwickAHRS;
 import com.fusionstudio.sidecar.gpmf.MadgwickAHRS.OrientationSample;
 import com.fusionstudio.sidecar.render.StitchMapGenerator;
 import com.fusionstudio.sidecar.gpmf.FusionCalibration;
+import com.fusionstudio.sidecar.gpmf.StabilizationFrame;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
@@ -1309,6 +1310,7 @@ public final class Main {
 
             StringBuilder json = new StringBuilder(sampled.size() * 64 + 64);
             json.append("{\"count\":").append(sampled.size())
+                .append(",\"orientationFrame\":\"camera-to-world-y-up-v2\"")
                 .append(",\"backOffsetSec\":").append(String.format(Locale.ROOT, "%.6f", backOffsetSec))
                 .append(",\"samples\":[");
             for (int i = 0; i < sampled.size(); i++) {
@@ -1393,7 +1395,7 @@ public final class Main {
 
             String bitrate = Math.max(20, Math.round((width * (long) height) / 122880.0)) + "M";
             var cal = parseCalibration(params);
-            var maps = StitchMapGenerator.generateOrGetCached(width, height, cal, requestedLensCalibration(params));
+            var maps = StitchMapGenerator.generateOrGetCached(width, height, cal, requestedLensCalibration(params), "2".equals(params.get("lensMode")));
 
             String ffmpegBin = Files.exists(Path.of("/opt/homebrew/bin/ffmpeg")) ? "/opt/homebrew/bin/ffmpeg" : "ffmpeg";
             String wavPath = findMatchingWav(params.getOrDefault("sourceBack", back));
@@ -1425,10 +1427,10 @@ public final class Main {
             // the live viewport applies via uGyroQuat), which re-levels the
             // horizon frame by frame.
             String stabTail = stabilize
-                    ? ",format=gbrp,v360=equirect:equirect:interp=lanczos:reset_rot=1@stab,sendcmd=f=" + stabFile + "[v]"
+                    ? stabilizationTail(stabFile)
                     : "[v]";
             cmd.add("-filter_complex");
-            cmd.add(stitchFilterChain(cal, cal.edgeLift() > 0.0) + stabTail);
+            cmd.add(finishExportFilter(stitchFilterChain(cal, cal.edgeLift() > 0.0) + stabTail));
 
             cmd.add("-map");
             cmd.add("[v]");
@@ -1553,7 +1555,7 @@ public final class Main {
 
             String bitrate = Math.max(20, Math.round((width * (long) height) / 122880.0)) + "M";
             var cal = parseCalibration(params);
-            var maps = StitchMapGenerator.generateOrGetCached(3840, 1920, cal, requestedLensCalibration(params));
+            var maps = StitchMapGenerator.generateOrGetCached(3840, 1920, cal, requestedLensCalibration(params), "2".equals(params.get("lensMode")));
 
             String ffmpegBin = Files.exists(Path.of("/opt/homebrew/bin/ffmpeg")) ? "/opt/homebrew/bin/ffmpeg" : "ffmpeg";
             String wavPath = findMatchingWav(params.getOrDefault("sourceBack", back));
@@ -1581,8 +1583,8 @@ public final class Main {
                 TimecodeSync.addInputAt(cmd, wavPath, startOffset + TimecodeSync.sourceStart(params, true));
             }
             cmd.add("-filter_complex");
-            cmd.add(stitchFilterChain(cal, cal.edgeLift() > 0.0)
-                    + ",sendcmd=f=" + cmdFile + ",v360@cam=equirect:flat:w=" + width + ":h=" + height + ":h_fov=95:reset_rot=1[v]");
+            cmd.add(finishExportFilter(stitchFilterChain(cal, cal.edgeLift() > 0.0)
+                    + ",sendcmd=f=" + cmdFile + ",v360@cam=equirect:flat:w=" + width + ":h=" + height + ":h_fov=95:reset_rot=1[v]"));
 
             cmd.add("-map");
             cmd.add("[v]");
@@ -1742,11 +1744,8 @@ public final class Main {
         return a + wrapped * t;
     }
 
-    // Bakes the Madgwick orientation path into the 30 fps ffmpeg sendcmd script
-    // that drives v360@stab in reset_rot mode. Each line commands the inverse
-    // yaw/pitch/roll of the SLERP'd body orientation (matching the viewport's
-    // sampleGyroQuaternion), which re-levels the horizon in the stitched
-    // equirect exactly like the live preview. Timestamps are relative to the
+    // Bake renderer Y-up body orientations into v360 Y-down sampling rotations
+    // (YXZ order), matching the viewport's inverse-quaternion ray mapping. Timestamps are relative to the
     // export start (-ss already moved the inputs' timeline origin).
     private static String buildStabilizeScript(List<OrientationSample> orientations, double startSec, double endSec) {
         double first = orientations.getFirst().timestampSec();
@@ -1759,7 +1758,7 @@ public final class Main {
         StringBuilder script = new StringBuilder();
         for (double t = 0.0; t <= (clipEnd - clipStart) + step / 2.0; t += step) {
             double[] q = sampleOrientation(orientations, clipStart + t);
-            double[] angles = inverseOrientationAnglesDeg(q);
+            double[] angles = StabilizationFrame.v360Angles(q);
             script.append(String.format(Locale.ROOT,
                             "%.3f v360@stab yaw %.3f, v360@stab pitch %.3f, v360@stab roll %.3f;",
                             t, angles[0], angles[1], angles[2]))
@@ -1817,21 +1816,24 @@ public final class Main {
         return out;
     }
 
-    // Converts the body->world orientation quaternion into the inverse ZYX Euler
-    // angles in degrees (yaw around the filter's world vertical Z, pitch around
-    // Y, roll around X) — the rotation that re-levels the horizon for v360's
-    // reset_rot mode.
-    private static double[] inverseOrientationAnglesDeg(double[] q) {
-        double w = q[0], x = -q[1], y = -q[2], z = -q[3]; // conjugate = inverse rotation
-        double norm = Math.sqrt(w * w + x * x + y * y + z * z);
-        w /= norm; x /= norm; y /= norm; z /= norm;
-        double sinPitch = 2.0 * (w * y - z * x);
-        if (sinPitch > 1.0) sinPitch = 1.0;
-        else if (sinPitch < -1.0) sinPitch = -1.0;
-        double pitch = Math.asin(sinPitch);
-        double yaw = Math.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z));
-        double roll = Math.atan2(2.0 * (w * x + y * z), 1.0 - 2.0 * (x * x + y * y));
-        return new double[]{Math.toDegrees(yaw), Math.toDegrees(pitch), Math.toDegrees(roll)};
+    // Commands must run before the named filter so frame zero uses its command.
+    static String stabilizationTail(Path script) {
+        return ",format=gbrp,sendcmd=f=" + script
+                + ",v360@stab=equirect:equirect:interp=lanczos:reset_rot=1:rorder=ypr[v]";
+    }
+
+    /** Convert RGB working pixels to limited-range BT.709 YUV before encoding.
+     * v360/colorchannelmixer can leave a GBR matrix on their output frames;
+     * allowing VideoToolbox to pick YUV420 implicitly inherited that wrong tag.
+     * This is a color conversion and explicit signaling, not a GoPro grade. */
+    static String exportColorFilter() {
+        return "format=gbrp,scale=in_range=full:out_range=tv:out_color_matrix=bt709,format=yuv420p,"
+                + "setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709";
+    }
+
+    static String finishExportFilter(String graph) {
+        if (!graph.endsWith("[v]")) throw new IllegalArgumentException("Expected final video pad");
+        return graph.substring(0,graph.length()-3) + "," + exportColorFilter() + "[v]";
     }
 
     // Seek both inputs from their common recording start; reset PTS via input -ss.
@@ -2695,7 +2697,7 @@ public final class Main {
     }
 
     private static FusionCalibration.Profile requestedLensCalibration(Map<String, String> params) throws IOException {
-        if (!"1".equals(params.get("lensMode"))) return null;
+        if (!"1".equals(params.get("lensMode")) && !"2".equals(params.get("lensMode"))) return null;
         return readLensPair(params);
     }
 

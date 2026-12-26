@@ -87,7 +87,36 @@ final class McpServer {
         Map<String,Object> filtered = new LinkedHashMap<>();
         for (String key : STATE_FIELDS) if (calibration.get(key) instanceof Number n && Double.isFinite(n.doubleValue()) && Math.abs(n.doubleValue())<=1e6) filtered.put(key,n);
         result.put("calibration",filtered);
+        Map<?,?> supplied=input.get("lensModel") instanceof Map<?,?> model ? model : Map.of();
+        Object max=supplied.get("maxFovDeg");
+        Double maxFov=max instanceof Number n && Double.isFinite(n.doubleValue()) && n.doubleValue()>=180 && n.doubleValue()<=220 ? n.doubleValue() : null;
+        boolean available=Boolean.TRUE.equals(supplied.get("metadataAvailable")) && maxFov!=null;
+        boolean usable=available && Boolean.TRUE.equals(supplied.get("metadataUsable"))
+                && filtered.get("lensFovDeg") instanceof Number n && n.doubleValue()<=maxFov;
+        boolean absoluteUsable=usable && Boolean.TRUE.equals(supplied.get("absoluteMetadataUsable"));
+        double selectedMode=filtered.get("lensMode") instanceof Number n ? n.doubleValue() : 0;
+        String selected=selectedMode==2 ? "metadata_absolute" : selectedMode==1 ? "metadata_radial" : "nominal";
+        Map<String,Object> lensModel=new LinkedHashMap<>();
+        lensModel.put("selected",selected);lensModel.put("effective",selectedMode==2 ? (absoluteUsable ? selected : "nominal") : (selectedMode==1 && usable ? selected : "nominal"));
+        lensModel.put("metadataAvailable",available);lensModel.put("metadataUsable",usable);
+        lensModel.put("absoluteMetadataUsable",absoluteUsable);
+        lensModel.put("maxFovDeg",maxFov);lensModel.put("experimental",true);
+        result.put("lensModel",lensModel);
+        Map<?,?> suppliedPreview=input.get("preview") instanceof Map<?,?> p ? p : Map.of();
+        double duration=boundedPreviewNumber(suppliedPreview.get("durationSec"));
+        double time=boundedPreviewNumber(suppliedPreview.get("timeSec"));
+        boolean previewReady=Boolean.TRUE.equals(suppliedPreview.get("ready")) && duration>0 && time<=duration
+                && suppliedPreview.get("timeSec") instanceof Number suppliedTime && suppliedTime.doubleValue()==time;
+        boolean adaptiveAvailable=selectedMode==2 && absoluteUsable && Boolean.TRUE.equals(suppliedPreview.get("adaptiveAvailable"));
+        result.put("preview",Map.of("durationSec",duration,"timeSec",time,"ready",previewReady,
+                "seeking",Boolean.TRUE.equals(suppliedPreview.get("seeking")),"playing",Boolean.TRUE.equals(suppliedPreview.get("playing")),
+                "adaptiveSeams",Boolean.TRUE.equals(suppliedPreview.get("adaptiveSeams")),
+                "adaptiveActive",adaptiveAvailable && Boolean.TRUE.equals(suppliedPreview.get("adaptiveSeams")) && Boolean.TRUE.equals(suppliedPreview.get("adaptiveActive")),
+                "adaptiveAvailable",adaptiveAvailable));
         return result;
+    }
+    private static double boundedPreviewNumber(Object value) {
+        return value instanceof Number n && Double.isFinite(n.doubleValue()) && n.doubleValue()>=0 && n.doubleValue()<=86400 ? n.doubleValue() : 0;
     }
     synchronized void stop() {
         if (server != null) server.stop(0);
@@ -113,7 +142,7 @@ final class McpServer {
                     Map<String,Object> params=object(request.get("params"));
                     String requested=String.valueOf(params.get("protocolVersion"));
                     String version=Set.of("2024-11-05","2025-03-26","2025-06-18").contains(requested)?requested:"2025-03-26";
-                    result=Map.of("protocolVersion",version,"capabilities",Map.of("tools",Map.of()),"serverInfo",Map.of("name","FusionStudio Scoped Controls","version","1.0"));
+                    result=Map.of("protocolVersion",version,"capabilities",Map.of("tools",Map.of()),"serverInfo",Map.of("name","FusionStudio Scoped Controls","version","1.1"));
                 }
                 case "ping" -> result=Map.of();
                 case "tools/list" -> result=Map.of("tools",tools());
@@ -128,12 +157,28 @@ final class McpServer {
                     }
                     Object payload;
                     if (name.equals("get_state") && args.isEmpty()) payload=Map.of("state",state,"lastCommandResult",lastResult);
+                    else if (name.equals("set_preview")) {
+                        validatePreviewPatch(args,object(state.get("preview")));
+                        if (Boolean.TRUE.equals(state.get("busy")) || pending!=null || captureId!=null) throw new IllegalArgumentException("App busy");
+                        String commandId=UUID.randomUUID().toString();
+                        pending=Map.of("id",commandId,"type","set_preview","patch",args,"createdAt",System.currentTimeMillis());
+                        payload=Map.of("queued",true,"commandId",commandId,"note","Preview only; no calibration saved. Confirm lastCommandResult and preview.seeking=false before capture. Seeking pauses; play separately.");
+                    }
                     else if (name.equals("set_calibration")) {
                         validatePatch(args);
-                        if (Boolean.TRUE.equals(state.get("busy")) || pending != null || captureId != null) throw new IllegalArgumentException("App busy; retry after reading state");
-                        String commandId=UUID.randomUUID().toString();
-                        pending=Map.of("id",commandId,"type","set_calibration","patch",args,"createdAt",System.currentTimeMillis());
-                        payload=Map.of("queued",true,"commandId",commandId,"note","Read get_state for application result; calibration auto-saves for this clip.");
+                        if (args.containsKey("lensFovDeg") && !object(state.get("lensModel")).get("selected").equals("nominal")) {
+                            Map<String,Object> lensModel=object(state.get("lensModel"));
+                            if (!Boolean.TRUE.equals(lensModel.get("metadataAvailable")) || ((Number)args.get("lensFovDeg")).doubleValue()>((Number)lensModel.get("maxFovDeg")).doubleValue()) {
+                                reply(ex,200,Map.of("jsonrpc","2.0","id",id,"result",toolError("FOV exceeds the selected metadata lens model domain. Switch to nominal mode or use a supported FOV."))); return;
+                            }
+                        }
+                        payload=queueCalibration(args);
+                    } else if (name.equals("set_lens_mode")) {
+                        if (args.size()!=1 || !(args.get("mode") instanceof String mode) || !Set.of("nominal","metadata_radial","metadata_absolute").contains(mode)) throw new IllegalArgumentException();
+                        if (!mode.equals("nominal") && !Boolean.TRUE.equals(object(state.get("lensModel")).get(mode.equals("metadata_absolute") ? "absoluteMetadataUsable" : "metadataUsable"))) {
+                            reply(ex,200,Map.of("jsonrpc","2.0","id",id,"result",toolError("Metadata radial mode is unavailable for this clip or FOV. Read get_state for availability and maxFovDeg."))); return;
+                        }
+                        payload=queueCalibration(Map.of("lensMode",mode.equals("metadata_absolute")?2:mode.equals("metadata_radial")?1:0));
                     } else throw new IllegalArgumentException("Unknown tool or arguments");
                     result=Map.of("content",List.of(Map.of("type","text","text",Json.write(payload))));
                 }
@@ -141,6 +186,15 @@ final class McpServer {
             }
             reply(ex,200,Map.of("jsonrpc","2.0","id",id,"result",result));
         } catch (IllegalArgumentException e) { reply(ex,200,error(id,-32602,"Invalid request or controls unavailable")); }
+    }
+    private Object queueCalibration(Map<String,Object> patch) {
+        if (Boolean.TRUE.equals(state.get("busy")) || pending!=null || captureId!=null) throw new IllegalArgumentException("App busy");
+        String id=UUID.randomUUID().toString();
+        pending=Map.of("id",id,"type","set_calibration","patch",patch,"createdAt",System.currentTimeMillis());
+        return Map.of("queued",true,"commandId",id,"note","Read get_state for application result; calibration auto-saves for this clip.");
+    }
+    private static Map<String,Object> toolError(String message) {
+        return Map.of("isError",true,"content",List.of(Map.of("type","text","text",message)));
     }
     /** wait() releases the monitor so UI heartbeats and capture replies can arrive. */
     private Map<String,Object> capturePreviews() {
@@ -175,12 +229,25 @@ final class McpServer {
             if (bounds==null || !(value instanceof Number n) || !Double.isFinite(n.doubleValue()) || n.doubleValue()<bounds[0] || n.doubleValue()>bounds[1]) throw new IllegalArgumentException();
         });
     }
+    static void validatePreviewPatch(Map<String,Object> patch,Map<String,Object> preview) {
+        if (patch.isEmpty() || patch.size()>3 || !Boolean.TRUE.equals(preview.get("ready"))) throw new IllegalArgumentException();
+        patch.forEach((key,value)-> {
+            if (key.equals("timeSec")) {
+                if (!(value instanceof Number n) || !Double.isFinite(n.doubleValue()) || n.doubleValue()<0
+                        || !(preview.get("durationSec") instanceof Number duration) || n.doubleValue()>=duration.doubleValue()) throw new IllegalArgumentException();
+            } else if (!(key.equals("playing") || key.equals("adaptiveSeams")) || !(value instanceof Boolean)) throw new IllegalArgumentException();
+        });
+        if ((patch.containsKey("timeSec") || Boolean.TRUE.equals(preview.get("seeking"))) && Boolean.TRUE.equals(patch.get("playing"))) throw new IllegalArgumentException();
+        if (Boolean.TRUE.equals(patch.get("adaptiveSeams")) && !Boolean.TRUE.equals(preview.get("adaptiveAvailable"))) throw new IllegalArgumentException();
+    }
     private static List<Object> tools() {
         Map<String,Object> properties=new TreeMap<>();
         LIMITS.forEach((key,b)-> properties.put(key,Map.of("type","number","minimum",b[0],"maximum",b[1])));
         return List.of(
             Map.of("name","get_state","description","Read selected clip calibration and last command result. No filesystem access.","inputSchema",Map.of("type","object","properties",Map.of(),"additionalProperties",false)),
             Map.of("name","capture_previews","description","Capture current Front, Back, and full equirectangular stitched previews as three JPEG image blocks, with source times and calibration. No file paths. Can take up to 4 seconds; keep the app visible and wait for seeking to finish. Does not change playback or calibration.","inputSchema",Map.of("type","object","properties",Map.of(),"additionalProperties",false)),
+            Map.of("name","set_preview","description","Control the selected clip preview only: timeSec seeks within duration and pauses both sources; playing starts/pauses; adaptiveSeams toggles experimental preview seams. Seek and play separately. Confirm lastCommandResult and preview.seeking=false via get_state before capturing. No calibration saving, file opening or exports.","inputSchema",Map.of("type","object","properties",Map.of("timeSec",Map.of("type","number","minimum",0,"maximum",86400),"playing",Map.of("type","boolean"),"adaptiveSeams",Map.of("type","boolean")),"minProperties",1,"additionalProperties",false)),
+            Map.of("name","set_lens_mode","description","Select nominal, metadata_radial or metadata_absolute (experimental) projection. Absolute uses fixed capture scale, centers and factory Back rotation; FOV is cutoff only. Read get_state for metadataUsable/absoluteMetadataUsable and maxFovDeg. Auto-saves. Queued; confirm lastCommandResult before capturing previews. No files are opened.","inputSchema",Map.of("type","object","properties",Map.of("mode",Map.of("type","string","enum",List.of("nominal","metadata_radial","metadata_absolute"))),"required",List.of("mode"),"additionalProperties",false)),
             Map.of("name","set_calibration","description","Update selected clip calibration. Auto-saves. Queued; confirm using get_state. No file or export access.","inputSchema",Map.of("type","object","properties",properties,"additionalProperties",false,"minProperties",1)));
     }
     private static Map<String,Object> error(Object id,int code,String message) {

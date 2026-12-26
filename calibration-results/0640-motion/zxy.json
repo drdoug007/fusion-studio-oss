@@ -1,0 +1,1480 @@
+{
+  "selectionMethod": "First 90 s IMU-only d(up)/dt=-gyro\u00d7up consistency. No reference scores used to select axes.",
+  "kinematics": [
+    {
+      "axes": [
+        2,
+        3,
+        1
+      ],
+      "medianResidualRadSec": 0.19540316540294092,
+      "trimmedRmsRadSec": 0.18063735081048554,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        2,
+        -1,
+        -3
+      ],
+      "medianResidualRadSec": 0.201143080485914,
+      "trimmedRmsRadSec": 0.18799264893013645,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        -2,
+        3,
+        1
+      ],
+      "medianResidualRadSec": 0.22615718130210635,
+      "trimmedRmsRadSec": 0.20868962875373948,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        -2,
+        -1,
+        -3
+      ],
+      "medianResidualRadSec": 0.23375302499033054,
+      "trimmedRmsRadSec": 0.22004758015947912,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        -3,
+        2,
+        1
+      ],
+      "medianResidualRadSec": 0.23600490999831,
+      "trimmedRmsRadSec": 0.2222972604090149,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        2,
+        -3,
+        1
+      ],
+      "medianResidualRadSec": 0.23892918595608034,
+      "trimmedRmsRadSec": 0.22299872109100088,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        -3,
+        -2,
+        1
+      ],
+      "medianResidualRadSec": 0.24210770525927133,
+      "trimmedRmsRadSec": 0.22933341094629894,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        -1,
+        3,
+        -2
+      ],
+      "medianResidualRadSec": 0.24735607668328097,
+      "trimmedRmsRadSec": 0.23245301132846094,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        -3,
+        -1,
+        -2
+      ],
+      "medianResidualRadSec": 0.2491239285915906,
+      "trimmedRmsRadSec": 0.23253790348144157,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        -1,
+        2,
+        -3
+      ],
+      "medianResidualRadSec": 0.24676437618520136,
+      "trimmedRmsRadSec": 0.23454060864619755,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        -1,
+        -2,
+        -3
+      ],
+      "medianResidualRadSec": 0.2503707142594206,
+      "trimmedRmsRadSec": 0.23590938111199225,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        3,
+        2,
+        1
+      ],
+      "medianResidualRadSec": 0.2489156849751293,
+      "trimmedRmsRadSec": 0.2362691320949434,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        -1,
+        3,
+        2
+      ],
+      "medianResidualRadSec": 0.25687968387195076,
+      "trimmedRmsRadSec": 0.23808997622181602,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        -3,
+        -1,
+        2
+      ],
+      "medianResidualRadSec": 0.25537252319759574,
+      "trimmedRmsRadSec": 0.239433158072469,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        1,
+        -2,
+        -3
+      ],
+      "medianResidualRadSec": 0.2568172709725404,
+      "trimmedRmsRadSec": 0.24245042847242207,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        1,
+        3,
+        2
+      ],
+      "medianResidualRadSec": 0.2601776796950857,
+      "trimmedRmsRadSec": 0.24300861655767653,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        2,
+        -1,
+        3
+      ],
+      "medianResidualRadSec": 0.25916942966713313,
+      "trimmedRmsRadSec": 0.2431917871500832,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        3,
+        -1,
+        -2
+      ],
+      "medianResidualRadSec": 0.2602474223290272,
+      "trimmedRmsRadSec": 0.2452978185616899,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        2,
+        1,
+        -3
+      ],
+      "medianResidualRadSec": 0.2592547895569534,
+      "trimmedRmsRadSec": 0.24642931255004144,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        1,
+        2,
+        -3
+      ],
+      "medianResidualRadSec": 0.2636495047365683,
+      "trimmedRmsRadSec": 0.24785681705095328,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        -1,
+        -3,
+        -2
+      ],
+      "medianResidualRadSec": 0.26718250850482644,
+      "trimmedRmsRadSec": 0.24842876501373926,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        1,
+        3,
+        -2
+      ],
+      "medianResidualRadSec": 0.26821774248250585,
+      "trimmedRmsRadSec": 0.24916575363360846,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        -2,
+        -3,
+        1
+      ],
+      "medianResidualRadSec": 0.26588475472263473,
+      "trimmedRmsRadSec": 0.25137309825580634,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        3,
+        -2,
+        1
+      ],
+      "medianResidualRadSec": 0.26969823946757754,
+      "trimmedRmsRadSec": 0.2525402101431481,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        2,
+        3,
+        -1
+      ],
+      "medianResidualRadSec": 0.2720559587644739,
+      "trimmedRmsRadSec": 0.2575347622039432,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        3,
+        -1,
+        2
+      ],
+      "medianResidualRadSec": 0.28571674919223045,
+      "trimmedRmsRadSec": 0.2638412392482422,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        -1,
+        2,
+        3
+      ],
+      "medianResidualRadSec": 0.28338441561401034,
+      "trimmedRmsRadSec": 0.26398817794368784,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        -1,
+        -3,
+        2
+      ],
+      "medianResidualRadSec": 0.28261434757556303,
+      "trimmedRmsRadSec": 0.2644183979962656,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        2,
+        -3,
+        -1
+      ],
+      "medianResidualRadSec": 0.2861463786403756,
+      "trimmedRmsRadSec": 0.2645262425705709,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        2,
+        1,
+        3
+      ],
+      "medianResidualRadSec": 0.2852927713581569,
+      "trimmedRmsRadSec": 0.2652897006247341,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        1,
+        -3,
+        -2
+      ],
+      "medianResidualRadSec": 0.29740637703246786,
+      "trimmedRmsRadSec": 0.2706128029133214,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        -2,
+        -1,
+        3
+      ],
+      "medianResidualRadSec": 0.29247884016846243,
+      "trimmedRmsRadSec": 0.27204314087474935,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        -1,
+        -2,
+        3
+      ],
+      "medianResidualRadSec": 0.29804043574958666,
+      "trimmedRmsRadSec": 0.27633912042504555,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        -3,
+        1,
+        2
+      ],
+      "medianResidualRadSec": 0.3034538237876852,
+      "trimmedRmsRadSec": 0.27948614166281954,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        -2,
+        1,
+        -3
+      ],
+      "medianResidualRadSec": 0.30034926058650036,
+      "trimmedRmsRadSec": 0.28013362877493475,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        -3,
+        1,
+        -2
+      ],
+      "medianResidualRadSec": 0.30302484520765144,
+      "trimmedRmsRadSec": 0.280575430048209,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        1,
+        -3,
+        2
+      ],
+      "medianResidualRadSec": 0.30369706195511054,
+      "trimmedRmsRadSec": 0.2807259490552845,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        1,
+        2,
+        3
+      ],
+      "medianResidualRadSec": 0.3109084784968154,
+      "trimmedRmsRadSec": 0.28208844966770524,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        1,
+        -2,
+        3
+      ],
+      "medianResidualRadSec": 0.3183081063949207,
+      "trimmedRmsRadSec": 0.2903134434837389,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        -2,
+        3,
+        -1
+      ],
+      "medianResidualRadSec": 0.31242342876605256,
+      "trimmedRmsRadSec": 0.2906029936889535,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        -2,
+        -3,
+        -1
+      ],
+      "medianResidualRadSec": 0.3138878735180985,
+      "trimmedRmsRadSec": 0.29103750627653235,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        -3,
+        -2,
+        -1
+      ],
+      "medianResidualRadSec": 0.31522525951269637,
+      "trimmedRmsRadSec": 0.2910977473059564,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        -2,
+        1,
+        3
+      ],
+      "medianResidualRadSec": 0.315134343457047,
+      "trimmedRmsRadSec": 0.2914921766009108,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        -3,
+        2,
+        -1
+      ],
+      "medianResidualRadSec": 0.3154146064877186,
+      "trimmedRmsRadSec": 0.29196452522928096,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        3,
+        1,
+        -2
+      ],
+      "medianResidualRadSec": 0.3187990128008814,
+      "trimmedRmsRadSec": 0.29413585904068223,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        3,
+        1,
+        2
+      ],
+      "medianResidualRadSec": 0.32441798832693236,
+      "trimmedRmsRadSec": 0.29638759726856534,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        3,
+        2,
+        -1
+      ],
+      "medianResidualRadSec": 0.3308805055622871,
+      "trimmedRmsRadSec": 0.3054575017174157,
+      "sampleCount": 7599
+    },
+    {
+      "axes": [
+        3,
+        -2,
+        -1
+      ],
+      "medianResidualRadSec": 0.33219084879270133,
+      "trimmedRmsRadSec": 0.30581023324796053,
+      "sampleCount": 7599
+    }
+  ],
+  "referenceComparisons": {
+    "legacy": {
+      "axes": [
+        2,
+        1,
+        3
+      ],
+      "initialHeadingAlignmentDeg": 178.51084059611514,
+      "frames": [
+        {
+          "time": 0.0,
+          "sampleTime": 0,
+          "upErrorDeg": 5.654126587710825,
+          "orientationErrorDeg": 5.654126587711334
+        },
+        {
+          "time": 180.0,
+          "sampleTime": 179.99982,
+          "upErrorDeg": 25.638046328023744,
+          "orientationErrorDeg": 74.29295634210347
+        },
+        {
+          "time": 375.0,
+          "sampleTime": 374.99993781250004,
+          "upErrorDeg": 15.951749842505091,
+          "orientationErrorDeg": 21.18602426493651
+        }
+      ]
+    },
+    "direct_zxy": {
+      "axes": [
+        2,
+        3,
+        1
+      ],
+      "initialHeadingAlignmentDeg": 178.51108751630966,
+      "frames": [
+        {
+          "time": 0.0,
+          "sampleTime": 0,
+          "upErrorDeg": 5.653243383397847,
+          "orientationErrorDeg": 5.653243383398599
+        },
+        {
+          "time": 180.0,
+          "sampleTime": 179.99982,
+          "upErrorDeg": 2.0199744050136226,
+          "orientationErrorDeg": 85.65007998382089
+        },
+        {
+          "time": 375.0,
+          "sampleTime": 374.99993781250004,
+          "upErrorDeg": 29.094981313229866,
+          "orientationErrorDeg": 36.89514287304247
+        }
+      ]
+    },
+    "imu_selected": {
+      "axes": [
+        2,
+        3,
+        1
+      ],
+      "initialHeadingAlignmentDeg": 178.51108751630966,
+      "frames": [
+        {
+          "time": 0.0,
+          "sampleTime": 0,
+          "upErrorDeg": 5.653243383397847,
+          "orientationErrorDeg": 5.653243383398599
+        },
+        {
+          "time": 180.0,
+          "sampleTime": 179.99982,
+          "upErrorDeg": 2.0199744050136226,
+          "orientationErrorDeg": 85.65007998382089
+        },
+        {
+          "time": 375.0,
+          "sampleTime": 374.99993781250004,
+          "upErrorDeg": 29.094981313229866,
+          "orientationErrorDeg": 36.89514287304247
+        }
+      ]
+    }
+  },
+  "accelerometerSelectionTrainingTimes": [
+    0,
+    30,
+    330
+  ],
+  "accelerometerRanking": [
+    {
+      "axes": [
+        2,
+        3,
+        1
+      ],
+      "rmsUpDeg": 5.934161670897955,
+      "trainingErrorsDeg": [
+        5.654451441028037,
+        7.096557005356712,
+        4.8279272757407785
+      ]
+    },
+    {
+      "axes": [
+        -2,
+        3,
+        1
+      ],
+      "rmsUpDeg": 6.79916071429591,
+      "trainingErrorsDeg": [
+        6.79953720892631,
+        8.043476322898638,
+        5.268257932549455
+      ]
+    },
+    {
+      "axes": [
+        2,
+        1,
+        3
+      ],
+      "rmsUpDeg": 29.095209962804564,
+      "trainingErrorsDeg": [
+        11.565818752496567,
+        19.825830196028143,
+        44.86381639987511
+      ]
+    },
+    {
+      "axes": [
+        -2,
+        1,
+        3
+      ],
+      "rmsUpDeg": 29.28848976010726,
+      "trainingErrorsDeg": [
+        12.169761868379252,
+        20.190414457170313,
+        44.91871500163772
+      ]
+    },
+    {
+      "axes": [
+        1,
+        3,
+        -2
+      ],
+      "rmsUpDeg": 44.54383461612185,
+      "trainingErrorsDeg": [
+        51.65318920828671,
+        47.3174471359417,
+        32.333679779380844
+      ]
+    },
+    {
+      "axes": [
+        -1,
+        3,
+        -2
+      ],
+      "rmsUpDeg": 45.36611302516716,
+      "trainingErrorsDeg": [
+        56.816060773706724,
+        45.20936338294709,
+        30.038331073876773
+      ]
+    },
+    {
+      "axes": [
+        1,
+        3,
+        2
+      ],
+      "rmsUpDeg": 45.6065705731639,
+      "trainingErrorsDeg": [
+        49.905571705915634,
+        51.3614193217279,
+        33.33641186898023
+      ]
+    },
+    {
+      "axes": [
+        -1,
+        3,
+        2
+      ],
+      "rmsUpDeg": 46.37379504286716,
+      "trainingErrorsDeg": [
+        55.182949998638094,
+        49.38385878598315,
+        31.107284048714938
+      ]
+    },
+    {
+      "axes": [
+        -3,
+        1,
+        -2
+      ],
+      "rmsUpDeg": 62.26159110738741,
+      "trainingErrorsDeg": [
+        61.12664878170208,
+        55.027202713944625,
+        69.74996022842876
+      ]
+    },
+    {
+      "axes": [
+        3,
+        1,
+        -2
+      ],
+      "rmsUpDeg": 62.5440110010663,
+      "trainingErrorsDeg": [
+        55.65297082003292,
+        57.32688327669463,
+        73.15487153286034
+      ]
+    },
+    {
+      "axes": [
+        -3,
+        1,
+        2
+      ],
+      "rmsUpDeg": 63.08491885068814,
+      "trainingErrorsDeg": [
+        59.56873134977685,
+        58.690732838638894,
+        70.32840879356898
+      ]
+    },
+    {
+      "axes": [
+        3,
+        1,
+        2
+      ],
+      "rmsUpDeg": 63.402293240677025,
+      "trainingErrorsDeg": [
+        53.99660524421894,
+        60.90131850136606,
+        73.72210246205375
+      ]
+    },
+    {
+      "axes": [
+        1,
+        -2,
+        3
+      ],
+      "rmsUpDeg": 64.35394050723477,
+      "trainingErrorsDeg": [
+        62.359321482939585,
+        63.89706415619053,
+        66.72907307038814
+      ]
+    },
+    {
+      "axes": [
+        -1,
+        -2,
+        3
+      ],
+      "rmsUpDeg": 64.90111374242667,
+      "trainingErrorsDeg": [
+        66.99361188378836,
+        62.188279870320315,
+        65.42887366107765
+      ]
+    },
+    {
+      "axes": [
+        1,
+        2,
+        3
+      ],
+      "rmsUpDeg": 65.9864811202569,
+      "trainingErrorsDeg": [
+        60.28538432701099,
+        69.31631663735104,
+        67.99682166305368
+      ]
+    },
+    {
+      "axes": [
+        2,
+        3,
+        -1
+      ],
+      "rmsUpDeg": 66.17279114014423,
+      "trainingErrorsDeg": [
+        78.55592124035509,
+        70.19854809688442,
+        45.1402918134119
+      ]
+    },
+    {
+      "axes": [
+        -2,
+        3,
+        -1
+      ],
+      "rmsUpDeg": 66.28221367148615,
+      "trainingErrorsDeg": [
+        78.68261515774884,
+        70.33107588045085,
+        45.1949265406361
+      ]
+    },
+    {
+      "axes": [
+        -1,
+        2,
+        3
+      ],
+      "rmsUpDeg": 66.47259277199859,
+      "trainingErrorsDeg": [
+        65.00185686094484,
+        67.67927344643594,
+        66.70900478861658
+      ]
+    },
+    {
+      "axes": [
+        -3,
+        -2,
+        1
+      ],
+      "rmsUpDeg": 72.40583811402533,
+      "trainingErrorsDeg": [
+        70.012237357556,
+        67.24147365784236,
+        79.40205929001
+      ]
+    },
+    {
+      "axes": [
+        3,
+        -2,
+        1
+      ],
+      "rmsUpDeg": 72.70304257848129,
+      "trainingErrorsDeg": [
+        64.96649196048972,
+        69.29808199000323,
+        82.66999428668062
+      ]
+    },
+    {
+      "axes": [
+        -3,
+        2,
+        1
+      ],
+      "rmsUpDeg": 73.91263591435846,
+      "trainingErrorsDeg": [
+        68.06376025631009,
+        72.5381058031269,
+        80.59020405540272
+      ]
+    },
+    {
+      "axes": [
+        3,
+        2,
+        1
+      ],
+      "rmsUpDeg": 74.26728472889792,
+      "trainingErrorsDeg": [
+        62.94128393821697,
+        74.53026011378621,
+        83.84821910207577
+      ]
+    },
+    {
+      "axes": [
+        2,
+        1,
+        -3
+      ],
+      "rmsUpDeg": 87.61549508283599,
+      "trainingErrorsDeg": [
+        84.65336311741194,
+        83.05295437485398,
+        94.68600645476289
+      ]
+    },
+    {
+      "axes": [
+        -2,
+        1,
+        -3
+      ],
+      "rmsUpDeg": 87.70938593204419,
+      "trainingErrorsDeg": [
+        84.77809603878151,
+        83.17860379982345,
+        94.72488291721423
+      ]
+    },
+    {
+      "axes": [
+        2,
+        -1,
+        3
+      ],
+      "rmsUpDeg": 92.58048633420526,
+      "trainingErrorsDeg": [
+        95.22190396121849,
+        96.82139620017655,
+        85.27511708278577
+      ]
+    },
+    {
+      "axes": [
+        -2,
+        -1,
+        3
+      ],
+      "rmsUpDeg": 92.67899495013421,
+      "trainingErrorsDeg": [
+        95.34663688258806,
+        96.94704562514602,
+        85.31399354523711
+      ]
+    },
+    {
+      "axes": [
+        3,
+        -2,
+        -1
+      ],
+      "rmsUpDeg": 106.39562647979355,
+      "trainingErrorsDeg": [
+        111.93623974368991,
+        107.4618941968731,
+        99.40979594459728
+      ]
+    },
+    {
+      "axes": [
+        -3,
+        -2,
+        -1
+      ],
+      "rmsUpDeg": 106.57043681300046,
+      "trainingErrorsDeg": [
+        117.05871606178304,
+        105.46973988621377,
+        96.15178089792423
+      ]
+    },
+    {
+      "axes": [
+        3,
+        2,
+        -1
+      ],
+      "rmsUpDeg": 107.90696435515846,
+      "trainingErrorsDeg": [
+        109.98776264244398,
+        112.75852634215762,
+        100.59794070998998
+      ]
+    },
+    {
+      "axes": [
+        -3,
+        2,
+        -1
+      ],
+      "rmsUpDeg": 107.95176798787334,
+      "trainingErrorsDeg": [
+        115.03350803951027,
+        110.70191800999677,
+        97.33000571331938
+      ]
+    },
+    {
+      "axes": [
+        1,
+        -2,
+        -3
+      ],
+      "rmsUpDeg": 113.54201591618971,
+      "trainingErrorsDeg": [
+        114.99814313905516,
+        112.32072655356406,
+        113.29099521138342
+      ]
+    },
+    {
+      "axes": [
+        -1,
+        -2,
+        -3
+      ],
+      "rmsUpDeg": 114.20329669210139,
+      "trainingErrorsDeg": [
+        119.71461567298903,
+        110.68368336264896,
+        112.00317833694632
+      ]
+    },
+    {
+      "axes": [
+        1,
+        2,
+        -3
+      ],
+      "rmsUpDeg": 115.14713507154681,
+      "trainingErrorsDeg": [
+        113.00638811621164,
+        117.8117201296797,
+        114.57112633892235
+      ]
+    },
+    {
+      "axes": [
+        -1,
+        2,
+        -3
+      ],
+      "rmsUpDeg": 115.68567160053368,
+      "trainingErrorsDeg": [
+        117.64067851706042,
+        116.10293584380949,
+        113.27092692961186
+      ]
+    },
+    {
+      "axes": [
+        2,
+        -3,
+        1
+      ],
+      "rmsUpDeg": 116.1391309582272,
+      "trainingErrorsDeg": [
+        101.31738484225116,
+        109.66892411954915,
+        134.80507345936388
+      ]
+    },
+    {
+      "axes": [
+        -2,
+        -3,
+        1
+      ],
+      "rmsUpDeg": 116.23883580455795,
+      "trainingErrorsDeg": [
+        101.44407875964491,
+        109.80145190311558,
+        134.8597081865881
+      ]
+    },
+    {
+      "axes": [
+        3,
+        -1,
+        -2
+      ],
+      "rmsUpDeg": 117.25682167174642,
+      "trainingErrorsDeg": [
+        120.43126865022315,
+        121.3092671613611,
+        109.67159120643102
+      ]
+    },
+    {
+      "axes": [
+        -3,
+        -1,
+        -2
+      ],
+      "rmsUpDeg": 117.41144596358633,
+      "trainingErrorsDeg": [
+        126.00339475578107,
+        119.09868149863395,
+        106.27789753794625
+      ]
+    },
+    {
+      "axes": [
+        3,
+        -1,
+        2
+      ],
+      "rmsUpDeg": 118.18649804581929,
+      "trainingErrorsDeg": [
+        118.87335121829794,
+        124.97279728605538,
+        110.25003977157124
+      ]
+    },
+    {
+      "axes": [
+        -3,
+        -1,
+        2
+      ],
+      "rmsUpDeg": 118.21838366578591,
+      "trainingErrorsDeg": [
+        124.3470291799671,
+        122.67311672330537,
+        106.84512846713966
+      ]
+    },
+    {
+      "axes": [
+        1,
+        -3,
+        -2
+      ],
+      "rmsUpDeg": 135.16522380656022,
+      "trainingErrorsDeg": [
+        124.81705000136192,
+        130.61614121401686,
+        148.89271595128508
+      ]
+    },
+    {
+      "axes": [
+        -1,
+        -3,
+        -2
+      ],
+      "rmsUpDeg": 135.3792854607016,
+      "trainingErrorsDeg": [
+        130.09442829408437,
+        128.63858067827212,
+        146.66358813101976
+      ]
+    },
+    {
+      "axes": [
+        1,
+        -3,
+        2
+      ],
+      "rmsUpDeg": 136.42006297956533,
+      "trainingErrorsDeg": [
+        123.18393922629329,
+        134.7906366170529,
+        149.96166892612325
+      ]
+    },
+    {
+      "axes": [
+        -1,
+        -3,
+        2
+      ],
+      "rmsUpDeg": 136.48309517106983,
+      "trainingErrorsDeg": [
+        128.3468107917133,
+        132.6825528640583,
+        147.66632022061916
+      ]
+    },
+    {
+      "axes": [
+        2,
+        -1,
+        -3
+      ],
+      "rmsUpDeg": 154.868811169859,
+      "trainingErrorsDeg": [
+        167.83023813162075,
+        159.8095855428297,
+        135.0812849983623
+      ]
+    },
+    {
+      "axes": [
+        -2,
+        -1,
+        -3
+      ],
+      "rmsUpDeg": 155.22846195518304,
+      "trainingErrorsDeg": [
+        168.43418124750343,
+        160.17416980397186,
+        135.1361836001249
+      ]
+    },
+    {
+      "axes": [
+        2,
+        -3,
+        -1
+      ],
+      "rmsUpDeg": 173.29995963846588,
+      "trainingErrorsDeg": [
+        173.2004627910737,
+        171.9565236771014,
+        174.73174206745054
+      ]
+    },
+    {
+      "axes": [
+        -2,
+        -3,
+        -1
+      ],
+      "rmsUpDeg": 174.14287808601676,
+      "trainingErrorsDeg": [
+        174.34554855897198,
+        172.90344299464329,
+        175.17207272425924
+      ]
+    }
+  ],
+  "accelerometerAxesUsed": [
+    2,
+    3,
+    1
+  ],
+  "firstRawAccel": [
+    0,
+    6.856459,
+    0.20334928,
+    7.6291866
+  ],
+  "opticalBodyUp0": [
+    0.05468412767809838,
+    0.8010627297542506,
+    0.596077301345015
+  ],
+  "accelChecks": [
+    {
+      "time": 0.0,
+      "opticalBodyUp": [
+        0.05468412767809838,
+        0.8010627297542506,
+        0.596077301345015
+      ],
+      "windows": [
+        {
+          "halfWindowSec": 0,
+          "bodyAccel": [
+            0.20334928,
+            7.6291866,
+            6.856459
+          ],
+          "upErrorDeg": 5.654451441028037
+        },
+        {
+          "halfWindowSec": 0.1,
+          "bodyAccel": [
+            0.0490430625,
+            7.6172248,
+            6.79066965
+          ],
+          "upErrorDeg": 5.81257857223087
+        },
+        {
+          "halfWindowSec": 0.25,
+          "bodyAccel": [
+            -0.07416268,
+            7.5681818,
+            6.71650715
+          ],
+          "upErrorDeg": 6.079950905025054
+        },
+        {
+          "halfWindowSec": 0.5,
+          "bodyAccel": [
+            -0.47129187,
+            7.686603,
+            6.325359
+          ],
+          "upErrorDeg": 6.479936726497392
+        }
+      ]
+    },
+    {
+      "time": 30.0,
+      "opticalBodyUp": [
+        -0.021348623729529545,
+        0.8508988012986326,
+        0.5248956717419226
+      ],
+      "windows": [
+        {
+          "halfWindowSec": 0,
+          "bodyAccel": [
+            -0.50239235,
+            7.69378,
+            6.133971
+          ],
+          "upErrorDeg": 7.096557005356712
+        },
+        {
+          "halfWindowSec": 0.1,
+          "bodyAccel": [
+            -0.26794258,
+            7.4976077,
+            6.014354
+          ],
+          "upErrorDeg": 7.073968646908999
+        },
+        {
+          "halfWindowSec": 0.25,
+          "bodyAccel": [
+            -0.25956937999999996,
+            7.6614830000000005,
+            5.576555
+          ],
+          "upErrorDeg": 4.392754632980685
+        },
+        {
+          "halfWindowSec": 0.5,
+          "bodyAccel": [
+            0.050239235,
+            8.0,
+            5.4425836
+          ],
+          "upErrorDeg": 2.9767111561328727
+        }
+      ]
+    },
+    {
+      "time": 180.0,
+      "opticalBodyUp": [
+        -0.0076450161578084375,
+        0.8924210162616011,
+        0.4511388738100023
+      ],
+      "windows": [
+        {
+          "halfWindowSec": 0,
+          "bodyAccel": [
+            -0.13157895,
+            8.545455,
+            4.6578946
+          ],
+          "upErrorDeg": 1.8074790729641304
+        },
+        {
+          "halfWindowSec": 0.1,
+          "bodyAccel": [
+            0.16028708,
+            8.545455,
+            4.87081335
+          ],
+          "upErrorDeg": 3.176352676302096
+        },
+        {
+          "halfWindowSec": 0.25,
+          "bodyAccel": [
+            0.065789473,
+            8.5418655,
+            4.8074163
+          ],
+          "upErrorDeg": 2.6826711221105257
+        },
+        {
+          "halfWindowSec": 0.5,
+          "bodyAccel": [
+            -0.108851675,
+            8.569378,
+            4.6172247
+          ],
+          "upErrorDeg": 1.5119667335008475
+        }
+      ]
+    },
+    {
+      "time": 330.0,
+      "opticalBodyUp": [
+        -0.030016771414217436,
+        0.9064656096439294,
+        0.4212114575444591
+      ],
+      "windows": [
+        {
+          "halfWindowSec": 0,
+          "bodyAccel": [
+            -0.102870815,
+            8.569378,
+            3.1555023
+          ],
+          "upErrorDeg": 4.8279272757407785
+        },
+        {
+          "halfWindowSec": 0.1,
+          "bodyAccel": [
+            0.055023924,
+            8.6291865,
+            3.4318181
+          ],
+          "upErrorDeg": 3.8349964406534136
+        },
+        {
+          "halfWindowSec": 0.25,
+          "bodyAccel": [
+            0.18540669999999998,
+            8.6291865,
+            3.8851675
+          ],
+          "upErrorDeg": 2.923625884712806
+        },
+        {
+          "halfWindowSec": 0.5,
+          "bodyAccel": [
+            0.14593302,
+            8.430622,
+            4.196172
+          ],
+          "upErrorDeg": 3.02745477749835
+        }
+      ]
+    },
+    {
+      "time": 375.0,
+      "opticalBodyUp": [
+        0.24169899721418964,
+        0.8374193839150154,
+        0.4902146164579864
+      ],
+      "windows": [
+        {
+          "halfWindowSec": 0,
+          "bodyAccel": [
+            -2.244019,
+            8.174642,
+            5.744019
+          ],
+          "upErrorDeg": 27.058214043645425
+        },
+        {
+          "halfWindowSec": 0.1,
+          "bodyAccel": [
+            -1.9198564500000002,
+            8.1483255,
+            5.058612500000001
+          ],
+          "upErrorDeg": 25.34943803653799
+        },
+        {
+          "halfWindowSec": 0.25,
+          "bodyAccel": [
+            -1.8923445,
+            8.120813,
+            4.7476077
+          ],
+          "upErrorDeg": 25.3611405563651
+        },
+        {
+          "halfWindowSec": 0.5,
+          "bodyAccel": [
+            -2.51315785,
+            8.082535499999999,
+            5.34569385
+          ],
+          "upErrorDeg": 28.6942086139133
+        }
+      ]
+    }
+  ],
+  "applied": false,
+  "note": "One yaw alignment at time zero only. No per-frame pose correction or optical retuning.",
+  "acceptance": {
+    "passed": false,
+    "criterion": "Lower full orientation error at every reference time after one time-zero heading alignment; a tilt-only improvement is insufficient.",
+    "frames": [
+      {
+        "time": 0.0,
+        "oldOrientationDeg": 11.565194845730339,
+        "newOrientationDeg": 5.653243383398599,
+        "oldUpDeg": 11.565194845730076,
+        "newUpDeg": 5.653243383397847
+      },
+      {
+        "time": 180.0,
+        "oldOrientationDeg": 71.17415982868161,
+        "newOrientationDeg": 85.65007998382089,
+        "oldUpDeg": 37.08419386998105,
+        "newUpDeg": 2.0199744050136226
+      },
+      {
+        "time": 375.0,
+        "oldOrientationDeg": 39.606001531518665,
+        "newOrientationDeg": 36.89514287304247,
+        "oldUpDeg": 39.13381156280623,
+        "newUpDeg": 29.094981313229866
+      }
+    ],
+    "baselineSource": "calibration-results/0640-motion/legacy.json"
+  }
+}

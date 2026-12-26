@@ -1,0 +1,212 @@
+{
+  "front": "/Users/doug/2018-12-28/100GFRNT/GPFR0640.MP4",
+  "back": "/Users/doug/2018-12-28/100GBACK/GPBK0640.MP4",
+  "gains": {
+    "front": 0.9,
+    "back": 1.2
+  },
+  "metadataFingerprint": "79c121b6eb68989b1c25ebe980102283999b05b309b87d25cf480ce082ff2029",
+  "rows": [
+    {
+      "time": 600.0,
+      "chapterFront": "GF010640.MP4",
+      "chapterTime": 179.57999999999998,
+      "seam": "left",
+      "before": {
+        "count": 67,
+        "medianAbsLogRatio": 0.19259310711578437,
+        "medianSignedLogRatio": -0.19259310711578437,
+        "clippedFraction": 0.0
+      },
+      "after": {
+        "count": 67,
+        "medianAbsLogRatio": 0.4802751795675652,
+        "medianSignedLogRatio": -0.4802751795675652,
+        "clippedFraction": 0.0
+      },
+      "supported": true,
+      "improved": false
+    },
+    {
+      "time": 600.0,
+      "chapterFront": "GF010640.MP4",
+      "chapterTime": 179.57999999999998,
+      "seam": "right",
+      "before": {
+        "count": 132,
+        "medianAbsLogRatio": 0.2068442413665771,
+        "medianSignedLogRatio": -0.2068442413665771,
+        "clippedFraction": 0.0
+      },
+      "after": {
+        "count": 132,
+        "medianAbsLogRatio": 0.4945263138183579,
+        "medianSignedLogRatio": -0.4945263138183579,
+        "clippedFraction": 0.007575757575757576
+      },
+      "supported": true,
+      "improved": false
+    },
+    {
+      "time": 1000.0,
+      "chapterFront": "GF020640.MP4",
+      "chapterTime": 159.15999999999997,
+      "seam": "left",
+      "before": {
+        "count": 123,
+        "medianAbsLogRatio": 0.18721154208814636,
+        "medianSignedLogRatio": 0.18721154208814636,
+        "clippedFraction": 0.0
+      },
+      "after": {
+        "count": 123,
+        "medianAbsLogRatio": 0.10863384100279541,
+        "medianSignedLogRatio": -0.1004705303636345,
+        "clippedFraction": 0.0
+      },
+      "supported": true,
+      "improved": true
+    },
+    {
+      "time": 1000.0,
+      "chapterFront": "GF020640.MP4",
+      "chapterTime": 159.15999999999997,
+      "seam": "right",
+      "before": {
+        "count": 87,
+        "medianAbsLogRatio": 0.17612958654603358,
+        "medianSignedLogRatio": 0.17612958654603358,
+        "clippedFraction": 0.0
+      },
+      "after": {
+        "count": 87,
+        "medianAbsLogRatio": 0.11232918497391947,
+        "medianSignedLogRatio": -0.11155248590574733,
+        "clippedFraction": 0.0
+      },
+      "supported": true,
+      "improved": true
+    },
+    {
+      "time": 1400.0,
+      "chapterFront": "GF030640.MP4",
+      "chapterTime": 138.74,
+      "seam": "left",
+      "before": {
+        "count": 23,
+        "medianAbsLogRatio": 1.256616537811358,
+        "medianSignedLogRatio": 1.256616537811358,
+        "clippedFraction": 0.0
+      },
+      "after": {
+        "count": 23,
+        "medianAbsLogRatio": 0.9689344653595771,
+        "medianSignedLogRatio": 0.9689344653595771,
+        "clippedFraction": 0.0
+      },
+      "supported": true,
+      "improved": true
+    },
+    {
+      "time": 1400.0,
+      "chapterFront": "GF030640.MP4",
+      "chapterTime": 138.74,
+      "seam": "right",
+      "before": {
+        "count": 5,
+        "medianAbsLogRatio": 1.363304842895192,
+        "medianSignedLogRatio": 1.363304842895192,
+        "clippedFraction": 0.0
+      },
+      "after": {
+        "count": 5,
+        "medianAbsLogRatio": 1.0756227704434111,
+        "medianSignedLogRatio": 1.0756227704434111,
+        "clippedFraction": 0.0
+      },
+      "supported": false,
+      "improved": false
+    },
+    {
+      "time": 1800.0,
+      "chapterFront": "GF040640.MP4",
+      "chapterTime": 118.31999999999994,
+      "seam": "left",
+      "before": {
+        "count": 98,
+        "medianAbsLogRatio": 0.14881089135873554,
+        "medianSignedLogRatio": -0.14881089135873554,
+        "clippedFraction": 0.0
+      },
+      "after": {
+        "count": 98,
+        "medianAbsLogRatio": 0.4364929638105164,
+        "medianSignedLogRatio": -0.4364929638105164,
+        "clippedFraction": 0.0
+      },
+      "supported": true,
+      "improved": false
+    },
+    {
+      "time": 1800.0,
+      "chapterFront": "GF040640.MP4",
+      "chapterTime": 118.31999999999994,
+      "seam": "right",
+      "before": {
+        "count": 67,
+        "medianAbsLogRatio": 0.17135825199668517,
+        "medianSignedLogRatio": -0.17135825199668517,
+        "clippedFraction": 0.0
+      },
+      "after": {
+        "count": 67,
+        "medianAbsLogRatio": 0.45904032444846604,
+        "medianSignedLogRatio": -0.45904032444846604,
+        "clippedFraction": 0.0
+      },
+      "supported": true,
+      "improved": false
+    },
+    {
+      "time": 2200.0,
+      "chapterFront": "GF050640.MP4",
+      "chapterTime": 97.90000000000009,
+      "seam": "left",
+      "before": {
+        "count": 10,
+        "medianAbsLogRatio": 0.23291354519792035,
+        "medianSignedLogRatio": -0.23291354519792035,
+        "clippedFraction": 0.0
+      },
+      "after": {
+        "count": 10,
+        "medianAbsLogRatio": 0.5205956176497013,
+        "medianSignedLogRatio": -0.5205956176497013,
+        "clippedFraction": 0.0
+      },
+      "supported": true,
+      "improved": false
+    },
+    {
+      "time": 2200.0,
+      "chapterFront": "GF050640.MP4",
+      "chapterTime": 97.90000000000009,
+      "seam": "right",
+      "before": {
+        "count": 52,
+        "medianAbsLogRatio": 0.3095798851122209,
+        "medianSignedLogRatio": -0.3095798851122209,
+        "clippedFraction": 0.0
+      },
+      "after": {
+        "count": 52,
+        "medianAbsLogRatio": 0.5972619575640017,
+        "medianSignedLogRatio": -0.5972619575640017,
+        "clippedFraction": 0.0
+      },
+      "supported": true,
+      "improved": false
+    }
+  ],
+  "note": "Original grayscale patch comparison, not live GPU visual validation. Nearby parallax, patch orientation and video transfer functions limit precision. Unsupported rows cannot establish improvement. No app settings changed."
+}

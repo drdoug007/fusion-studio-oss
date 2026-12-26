@@ -12,6 +12,7 @@ final class McpPreview {
         List<Object> content = new ArrayList<>();
         content.add(Map.of("type","text","text",com.fusionstudio.sidecar.ai.Json.write(Map.of(
             "state",captureState,"projection","equirectangular","overlays",false,
+            "adaptiveSeamPreview",Boolean.TRUE.equals(capture.get("adaptiveSeamPreview")),
             "note","Front and Back are raw preview pixels; stitched includes current calibration and stabilization. Times are source seconds. Playback is unchanged."))));
         String[] names={"front","back","stitched"};
         for (int i=0;i<3;i++) {

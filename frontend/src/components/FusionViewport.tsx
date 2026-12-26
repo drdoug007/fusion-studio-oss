@@ -1,10 +1,13 @@
+import { v360SamplingAngles } from '../stabilization';
 import { boundedPreviewSize, previewJpeg, type McpPreviewCapture, type McpPreviewImage } from '../mcpPreview';
-import { type LensProfile, usableProfile } from '../lensCalibration';
+import { type LensProfile, usableProfile, usableAbsoluteProfile, absoluteBackMatrix } from '../lensCalibration';
 import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import fragmentShader from '../shaders/fusionStitch.frag.glsl?raw';
 import { fitMarkerPairs, markerRmsDeg, type GeometryFitPatch, type MarkerFitResult } from '../markerAlignment';
+import { GpuAdaptiveSeams } from '../gpuAdaptiveSeams';
+import { applyPreviewTransport, validPreviewChange, type PreviewPatch, type PreviewState } from '../previewControl';
 
 export interface OrientationSample {
     t: number;
@@ -320,6 +323,8 @@ export function SyncOffsetControl({ label, value, onChange }: { label: string; v
  *  virtual camera (e.g. to snapshot it into a keyframe) or bake the camera
  *  timeline into an export curve. */
 export interface FusionViewportHandle {
+    getPreviewState(): PreviewState;
+    controlPreview(patch: PreviewPatch): Promise<boolean>;
     /** The live virtual camera (manual drag/wheel state) in the same shape a
      *  keyframe carries — the parent bakes it into an export when the keyframe
      *  timeline is empty so the manual framing on screen is what gets encoded. */
@@ -369,6 +374,7 @@ interface FusionViewportProps {
     stabilize: boolean;
     mode: 'equirect' | 'overcapture';
     seamGuides?: boolean;
+    adaptiveSeams?: boolean;
     onAlignMarkers?: () => void;
     aligningMarkers?: boolean;
     onFitCalibration?: (patch: GeometryFitPatch) => void;
@@ -467,6 +473,7 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
         stabilize,
         mode,
         seamGuides = false,
+        adaptiveSeams = false,
         onAlignMarkers,
         aligningMarkers = false,
         onFitCalibration,
@@ -481,6 +488,16 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
     } = props;
 
     const containerRef = useRef<HTMLDivElement | null>(null);
+    const adaptiveEnabledRef = useRef(adaptiveSeams);
+    adaptiveEnabledRef.current = adaptiveSeams;
+    const adaptiveRevisionRef = useRef(0);
+    const [adaptiveError, setAdaptiveError] = useState('');
+    const adaptiveFailedRef = useRef(false);
+    useEffect(() => {
+        adaptiveRevisionRef.current++;
+        adaptiveFailedRef.current = false;
+        setAdaptiveError('');
+    }, [adaptiveSeams, calibration, lensProfile, frontFilePath, backFilePath]);
     const frontVideoRef = useRef<HTMLVideoElement | null>(null);
     const backVideoRef = useRef<HTMLVideoElement | null>(null);
     const frontTexRef = useRef<THREE.VideoTexture | null>(null);
@@ -516,7 +533,7 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
         if (!pairs.length || !video?.videoWidth || !usableProfile(lensProfile, calibration.lensFovDeg)) return null;
         try {
             const aspect = video.videoWidth / video.videoHeight;
-            return { current: markerRmsDeg(pairs, calibration, aspect), metadata: markerRmsDeg(pairs, calibration, aspect, lensProfile) };
+            return { current: markerRmsDeg(pairs, { ...calibration, lensMode: 0 }, aspect), metadata: markerRmsDeg(pairs, { ...calibration, lensMode: 1 }, aspect, lensProfile) };
         } catch { return null; }
     })();
     const [markerTime, setMarkerTime] = useState<number | null>(null);
@@ -537,7 +554,7 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
             setIsPlaying(false);
             const complete = markerPairs.flatMap((pair, index) => pair.front && pair.back
                 ? [{ front: pair.front, back: pair.back, id: index + 1 }] : []);
-            const result = fitMarkerPairs(complete, calibration, video.videoWidth / video.videoHeight, fitFov, calibration.lensMode === 1 ? lensProfile : null);
+            const result = fitMarkerPairs(complete, calibration, video.videoWidth / video.videoHeight, fitFov && calibration.lensMode !== 2, calibration.lensMode > 0 ? lensProfile : null);
             setMarkerFit({ result, ids: complete.map((p) => p.id) });
             if (result.applied) onFitCalibration(result.calibration);
         } catch (error) {
@@ -693,7 +710,34 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
     }, [calibration.frontSyncSec, calibration.backSyncSec]);
 
 
+    const getPreviewState = (): PreviewState => {
+        const front = frontVideoRef.current, back = backVideoRef.current;
+        const total = front && back ? Math.min(front.duration - frontTrim(), back.duration - backTrim()) : 0;
+        const mat = materialRef.current;
+        return {
+            timeSec: front ? timelineTime(front.currentTime) : 0,
+            durationSec: Number.isFinite(total) ? Math.max(0, total) : 0,
+            ready: !!(front && back && front.readyState >= 2 && back.readyState >= 2 && Number.isFinite(total) && total > 0),
+            seeking: !!(front?.seeking || back?.seeking),
+            playing: !!(front && back && !front.paused && !back.paused),
+            adaptiveSeams: adaptiveEnabledRef.current,
+            adaptiveActive: !!mat?.uniforms.uAdaptiveSeam.value,
+            adaptiveAvailable: !!(mat?.uniforms.uAbsolute.value && mat.uniforms.uSeamSearchRad.value > 0 && !adaptiveFailedRef.current),
+        };
+    };
+
     useImperativeHandle(ref, () => ({
+        getPreviewState,
+        controlPreview: async (patch: PreviewPatch) => {
+            const front = frontVideoRef.current, back = backVideoRef.current;
+            if (!front || !back || !validPreviewChange(patch, getPreviewState())) return false;
+            const result = await applyPreviewTransport(front, back, patch, patch.timeSec === undefined ? undefined
+                : [frontSourceTime(patch.timeSec), targetBackTime(patch.timeSec)]);
+            if (frontVideoRef.current !== front || backVideoRef.current !== back) return false;
+            if (patch.timeSec !== undefined) setCurrentTime(patch.timeSec);
+            setIsPlaying(!front.paused && !back.paused);
+            return result;
+        },
         getCameraState: (): CameraState => ({
             yaw: THREE.MathUtils.radToDeg(camStateRef.current.yaw),
             pitch: THREE.MathUtils.radToDeg(camStateRef.current.pitch),
@@ -716,21 +760,16 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
                 const kf = sampleKeyframes(kfs, t);
                 qKey.setFromEuler(
                     euler.set(
-                        THREE.MathUtils.degToRad(kf.pitch),
-                        THREE.MathUtils.degToRad(kf.yaw),
-                        THREE.MathUtils.degToRad(kf.roll),
+                        -THREE.MathUtils.degToRad(kf.pitch),
+                        -THREE.MathUtils.degToRad(kf.yaw),
+                        -THREE.MathUtils.degToRad(kf.roll),
                         'YXZ',
                     ),
                 );
                 // Match shader: rotateByQuatInv(eulerToMat3(uCamEuler) * rayCam, uGyroQuat)
                 sampleGyroQuaternion(frontSourceTime(t), qGyro);
                 qGyro.invert().multiply(qKey);
-                euler.setFromQuaternion(qGyro, 'YXZ');
-
-                // Negate yaw & pitch to match FFmpeg v360 camera look-direction convention
-                const yawDeg = -THREE.MathUtils.radToDeg(euler.y);
-                const pitchDeg = -THREE.MathUtils.radToDeg(euler.x);
-                const rollDeg = THREE.MathUtils.radToDeg(euler.z);
+                const [yawDeg, pitchDeg, rollDeg] = v360SamplingAngles(qGyro);
                 lines.push(
                     `${t.toFixed(6)},${yawDeg.toFixed(4)},${pitchDeg.toFixed(4)},${rollDeg.toFixed(4)},${kf.fovDeg.toFixed(4)}`,
                 );
@@ -754,6 +793,7 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
             const savedMode = mat.uniforms.uMode.value as number;
             const savedMarkers = mat.uniforms.uAlignmentMarkers.value as boolean;
             const savedGuides = mat.uniforms.uSeamGuides.value as boolean;
+            const savedAdaptive = mat.uniforms.uAdaptiveSeam.value as boolean;
 
             // Unfeathered, un-lifted equirectangular frame so each crop shows a
             // single lens with no blend across the seam and no edge brightness
@@ -763,6 +803,7 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
             mat.uniforms.uMode.value = 0;
             mat.uniforms.uAlignmentMarkers.value = false;
             mat.uniforms.uSeamGuides.value = false;
+            mat.uniforms.uAdaptiveSeam.value = false;
             let leftCrop: SeamCrop;
             let rightCrop: SeamCrop;
             try {
@@ -775,6 +816,7 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
                 mat.uniforms.uMode.value = savedMode;
                 mat.uniforms.uAlignmentMarkers.value = savedMarkers;
                 mat.uniforms.uSeamGuides.value = savedGuides;
+                mat.uniforms.uAdaptiveSeam.value = savedAdaptive;
                 renderer.render(scene, camera);
             }
 
@@ -884,8 +926,10 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
             const savedMode = mat.uniforms.uMode.value;
             const savedGuides = mat.uniforms.uSeamGuides.value;
             const savedMarkers = mat.uniforms.uAlignmentMarkers.value;
+            const savedAdaptive = mat.uniforms.uAdaptiveSeam.value;
             const size = renderer.getSize(new THREE.Vector2());
             try {
+                mat.uniforms.uAdaptiveSeam.value = false;
                 mat.uniforms.uSeamGuides.value = false;
                 mat.uniforms.uAlignmentMarkers.value = true;
                 const images: string[] = [];
@@ -900,6 +944,7 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
                 mat.uniforms.uMode.value = savedMode;
                 mat.uniforms.uSeamGuides.value = savedGuides;
                 mat.uniforms.uAlignmentMarkers.value = savedMarkers;
+                mat.uniforms.uAdaptiveSeam.value = savedAdaptive;
                 renderer.setSize(size.x, size.y, false);
                 renderer.render(scene, camera);
             }
@@ -949,7 +994,7 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
                 ctx.drawImage(renderer.domElement, 0, 0, 1280, 640);
                 images.push({ view: 'stitched', width: 1280, height: 640,
                     sourceTimeSec: front.currentTime + sourceClockOffsets.front, data: previewJpeg(canvas) });
-                return { images };
+                return { images, adaptiveSeamPreview: !!mat.uniforms.uAdaptiveSeam.value };
             } finally {
                 mat.uniforms.uMode.value = savedMode;
                 mat.uniforms.uSeamGuides.value = savedGuides;
@@ -990,6 +1035,8 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
             mat.uniforms.uAlignmentMarkers.value = false;
             const savedGuides = mat.uniforms.uSeamGuides.value as boolean;
             mat.uniforms.uSeamGuides.value = false;
+            const savedAdaptive = mat.uniforms.uAdaptiveSeam.value as boolean;
+            mat.uniforms.uAdaptiveSeam.value = false;
             try {
                 renderer.render(scene, camera);
                 const stitchedDataUrl = renderer.domElement.toDataURL('image/png');
@@ -997,6 +1044,7 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
             } finally {
                 mat.uniforms.uAlignmentMarkers.value = savedMarkers;
                 mat.uniforms.uSeamGuides.value = savedGuides;
+                mat.uniforms.uAdaptiveSeam.value = savedAdaptive;
                 renderer.render(scene, camera);
             }
         },
@@ -1097,6 +1145,11 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
                 uMode: { value: mode === 'equirect' ? 0 : 1 },
                 uSeamGuides: { value: seamGuides },
                 uAlignmentMarkers: { value: false },
+                uAdaptiveSeam: { value: false },
+                uSeamOffsets: { value: null },
+                uSeamSearchRad: { value: THREE.MathUtils.degToRad(4) },
+                uSeamMarginRad: { value: THREE.MathUtils.degToRad(1) },
+                uSeamAnalysisSign: { value: -1 },
                 uFrontMarkers: { value: Array.from({ length: 8 }, () => new THREE.Vector2(-1, -1)) },
                 uBackMarkers: { value: Array.from({ length: 8 }, () => new THREE.Vector2(-1, -1)) },
                 uMarkerColors: { value: MARKER_COLORS.map((color) => new THREE.Color(color)) },
@@ -1104,6 +1157,10 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
                 uCamFovRad: { value: camStateRef.current.fovRad },
                 uAspect: { value: container.clientWidth / Math.max(container.clientHeight, 1) },
                 uCalibrated: { value: false },
+                uAbsolute: { value: false },
+                uCaptureSize: { value: new THREE.Vector2(3104, 3000) },
+                uFactoryCenterY: { value: new THREE.Vector2() },
+                uFactoryBack: { value: new THREE.Matrix3() },
                 uFrontPoly: { value: new THREE.Vector4(1, 0, 0, 0) },
                 uBackPoly: { value: new THREE.Vector4(1, 0, 0, 0) },
                 uLensFovRad: { value: THREE.MathUtils.degToRad(calibration.lensFovDeg) },
@@ -1124,6 +1181,8 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
             },
         });
         materialRef.current = material;
+        const adaptive = new GpuAdaptiveSeams();
+        material.uniforms.uSeamOffsets.value = adaptive.texture;
 
         const planeGeo = new THREE.PlaneGeometry(2, 2);
         const quad = new THREE.Mesh(planeGeo, material);
@@ -1193,6 +1252,21 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
                 onTimeUpdate?.(timelineTime(frontVid.currentTime), commonDuration);
             }
 
+            const readyForSeams = adaptiveEnabledRef.current && !adaptiveFailedRef.current
+                && frontVid.readyState >= 2 && backVid.readyState >= 2 && !frontVid.seeking && !backVid.seeking
+                && Math.abs(backVid.currentTime - targetBack) < .08
+                && material.uniforms.uSeamSearchRad.value > 0;
+            material.uniforms.uAdaptiveSeam.value = false;
+            if (readyForSeams) {
+                try {
+                    adaptive.update(renderer, scene, camera, material, frontVid.currentTime, adaptiveRevisionRef.current);
+                    material.uniforms.uAdaptiveSeam.value = true;
+                } catch {
+                    adaptiveFailedRef.current = true;
+                    adaptive.reset();
+                    setAdaptiveError('Adaptive seam analysis unavailable; using fixed seams.');
+                }
+            } else if (frontVid.seeking || backVid.seeking) adaptive.reset();
             renderer.render(scene, camera);
             rafId = requestAnimationFrame(renderLoop);
         };
@@ -1207,6 +1281,7 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
             backTex.dispose();
             planeGeo.dispose();
             material.dispose();
+            adaptive.dispose();
             renderer.dispose();
             if (renderer.domElement.parentNode === container) {
                 container.removeChild(renderer.domElement);
@@ -1265,13 +1340,26 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
         if (!mat) return;
         mat.uniforms.uMode.value = mode === 'equirect' ? 0 : 1;
         mat.uniforms.uSeamGuides.value = seamGuides;
-        const metadataActive = calibration.lensMode === 1 && usableProfile(lensProfile, calibration.lensFovDeg);
+        const absoluteActive = calibration.lensMode === 2 && usableAbsoluteProfile(lensProfile, calibration.lensFovDeg);
+        const metadataActive = absoluteActive || (calibration.lensMode === 1 && usableProfile(lensProfile, calibration.lensFovDeg));
         mat.uniforms.uCalibrated.value = metadataActive;
+        mat.uniforms.uAbsolute.value = absoluteActive;
+        if (absoluteActive && usableAbsoluteProfile(lensProfile, calibration.lensFovDeg)) {
+            mat.uniforms.uCaptureSize.value.set(lensProfile.geometry.CAPW[0], lensProfile.geometry.CAPH[0]);
+            mat.uniforms.uFactoryCenterY.value.set(lensProfile.front.centerY, lensProfile.back.centerY);
+            mat.uniforms.uFactoryBack.value.set(...absoluteBackMatrix(lensProfile) as [number, number, number, number, number, number, number, number, number]);
+        }
         if (metadataActive && lensProfile?.front && lensProfile.back) {
             mat.uniforms.uFrontPoly.value.fromArray(lensProfile.front.polynomial);
             mat.uniforms.uBackPoly.value.fromArray(lensProfile.back.polynomial);
         }
         mat.uniforms.uLensFovRad.value = THREE.MathUtils.degToRad(calibration.lensFovDeg);
+        const factoryMargin = absoluteActive ? .6 : 0;
+        const seamMargin = THREE.MathUtils.degToRad(.5 + factoryMargin
+            + Math.hypot(calibration.backYawDeg, calibration.backPitchDeg, calibration.backRollDeg));
+        mat.uniforms.uSeamMarginRad.value = seamMargin;
+        mat.uniforms.uSeamSearchRad.value = Math.max(0, Math.min(THREE.MathUtils.degToRad(4),
+            THREE.MathUtils.degToRad(calibration.lensFovDeg / 2 - 90) - seamMargin - THREE.MathUtils.degToRad(.25)));
         mat.uniforms.uFeatherDeg.value = calibration.featherDeg;
         mat.uniforms.uBackEulerOffset.value.set(
             THREE.MathUtils.degToRad(calibration.backYawDeg),
@@ -1556,6 +1644,9 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
 
     return (
         <div className="relative w-full h-full bg-black select-none overflow-hidden">
+            {adaptiveSeams && <div role="status" className="pointer-events-none absolute right-3 top-3 z-20 max-w-xs rounded bg-black/80 px-2 py-1 text-[11px] text-amber-200">
+                {adaptiveError || 'Adaptive seams · experimental preview only · exports use fixed seams'}
+            </div>}
             <div
                 ref={containerRef}
                 onPointerDown={handlePointerDown}
@@ -1603,7 +1694,7 @@ export const FusionViewport = forwardRef<FusionViewportHandle, FusionViewportPro
                             }}>Remove Pair</button>
                         </div>
                         <label className="mt-2 flex items-center gap-1">
-                            <input type="checkbox" checked={fitFov} onChange={(event) => setFitFov(event.target.checked)} />
+                            <input type="checkbox" disabled={calibration.lensMode === 2} checked={fitFov && calibration.lensMode !== 2} onChange={(event) => setFitFov(event.target.checked)} />
                             Fit lens FOV too (4+ pairs across both seams)
                         </label>
                         <p className="mt-1 text-zinc-400">Parallax cannot be disabled. Pick distant, stationary features at varied heights.</p>

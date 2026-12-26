@@ -86,4 +86,41 @@ class FusionCalibrationTest {
         assertEquals(1097.605377594686, f.front().polynomial().getFirst(), 1e-9);
         assertEquals(-277.4053176885423, f.back().centerX(), 1e-9);
     }
+    private static byte[] signedTable(int... values) throws IOException {
+        ByteBuffer b=ByteBuffer.allocate(values.length*2);
+        for(int value:values)b.putShort((short)value);
+        return klv("WEWC",'s',b.capacity(),b.array());
+    }
+    private static byte[] widthFixture(int... values) throws IOException {
+        byte[] lens=concat(doubles("POLY",1097,-66,23,-34), doubles("CTRX",-249), doubles("CTRY",3.5), doubles("MFOV",100),
+                klv("LCTO",'S',6,ByteBuffer.allocate(6).putShort((short)3638).putShort((short)4096).putShort((short)1424).array()));
+        byte[] geom=concat(doubles("CALW",4000),doubles("CALH",3000),doubles("CAPW",3104),doubles("CAPH",3000),
+                signedTable(values),klv("HEHC",'s',2,ByteBuffer.allocate(2).putShort((short)-1).array()));
+        return concat(device("Geometry Calibrations",geom),device("Front Lens",lens),device("Back Lens",lens));
+    }
+    @Test void preservesSignedGeometryAndAuxiliaryLensFields() throws Exception {
+        var profile=FusionCalibration.decode(widthFixture(2704,3104,1568,3136));
+        assertEquals(List.of(-1.0),profile.geometry().get("HEHC"));
+        assertEquals(List.of(3638.0,4096.0,1424.0),profile.front().auxiliary().get("LCTO"));
+        assertEquals(2,profile.captureWidths().size());
+        assertEquals(2704,profile.captureWidths().getFirst().encodedWidth());
+        assertEquals(3104,profile.captureWidths().getFirst().captureWidth());
+        assertEquals(false,profile.json().get("factoryMappingVerified"));
+    }
+    @Test void rejectsMalformedCaptureTables() {
+        assertThrows(IOException.class,()->FusionCalibration.decode(widthFixture(2704,3104,1568)));
+        assertThrows(IOException.class,()->FusionCalibration.decode(widthFixture(2704,0)));
+        assertThrows(IOException.class,()->FusionCalibration.decode(widthFixture(2704,-3104)));
+    }
+    @Test void actualRecordingPreservesAllFactoryWidthAndLensAuxiliaryValues() throws Exception {
+        Path file=Path.of(System.getProperty("user.home"),"2018-12-28/100GFRNT/GF010641.MP4");
+        assumeTrue(Files.isRegularFile(file));
+        var profile=FusionCalibration.read(file).orElseThrow();
+        assertEquals(List.of(2704.0,3104.0,1568.0,3136.0,3104.0,3104.0,736.0,3104.0),profile.geometry().get("WEWC"));
+        assertEquals(List.of(0.0),profile.geometry().get("HEHC"));
+        assertEquals(Set.of("LCTO","LCTR","HCTO","HCTR"),profile.front().auxiliary().keySet());
+        assertEquals(List.of(3638.0,4096.0,1424.0),profile.front().auxiliary().get("LCTO"));
+        assertEquals(4,profile.captureWidths().size());
+    }
+
 }

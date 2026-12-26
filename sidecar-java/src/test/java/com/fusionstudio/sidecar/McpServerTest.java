@@ -9,6 +9,44 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class McpServerTest {
+    @Test void previewPatchValidationIsStrictAndBoundedToCurrentClip() {
+        Map<String,Object> state=Map.of("ready",true,"durationSec",2300,"seeking",false,"adaptiveAvailable",true);
+        assertDoesNotThrow(()->McpServer.validatePreviewPatch(Map.of("timeSec",180,"adaptiveSeams",true),state));
+        for(Map<String,Object> patch:List.of(Map.<String,Object>of(),Map.<String,Object>of("path","/tmp/other.mp4"),
+                Map.<String,Object>of("timeSec",-1),Map.<String,Object>of("timeSec",2300),Map.<String,Object>of("timeSec",Double.NaN),
+                Map.<String,Object>of("playing",1),Map.<String,Object>of("adaptiveSeams","true"),Map.<String,Object>of("timeSec",10,"playing",true)))
+            assertThrows(IllegalArgumentException.class,()->McpServer.validatePreviewPatch(patch,state));
+        assertThrows(IllegalArgumentException.class,()->McpServer.validatePreviewPatch(Map.of("adaptiveSeams",true),Map.of("ready",true,"adaptiveAvailable",false)));
+        assertThrows(IllegalArgumentException.class,()->McpServer.validatePreviewPatch(Map.of("playing",true),Map.of("ready",true,"seeking",true)));
+    }
+
+    @Test void previewControlsQueueWithoutChangingCalibrationAndExposeOnlySafeState() throws Exception {
+        McpServer mcp=new McpServer();
+        HttpServer app=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+        app.createContext("/mcp-control",mcp::control);app.start();
+        String control="http://127.0.0.1:"+app.getAddress().getPort()+"/mcp-control";
+        Map<String,Object> preview=Map.of("ready",true,"durationSec",2300,"timeSec",0,"playing",false,"seeking",false,
+                "adaptiveAvailable",true,"adaptiveSeams",false,"adaptiveActive",false,"path","/private/hidden");
+        Map<String,Object> state=Map.of("clip","0640","calibration",Map.of("lensMode",2,"lensFovDeg",195,"frontGain",.9),"busy",false,
+                "preview",preview,"lensModel",Map.of("metadataAvailable",true,"metadataUsable",true,"absoluteMetadataUsable",true,"maxFovDeg",200));
+        try {
+            Map<String,Object> enabled=Json.parseObject(post(control,"X-Fusion-UI-Token",ApiSecurity.UI_TOKEN,Map.of("action","enable","state",state)).body());
+            String url=(String)enabled.get("url"),token=(String)enabled.get("token");
+            assertTrue(post(url,"Authorization","Bearer "+token,Map.of("jsonrpc","2.0","id",1,"method","tools/list")).body().contains("set_preview"));
+            assertTrue(post(url,"Authorization","Bearer "+token,call("set_preview",Map.of("timeSec",180,"adaptiveSeams",true))).body().contains("queued"));
+            var polled=post(control,"X-Fusion-UI-Token",ApiSecurity.UI_TOKEN,Map.of("action","poll","session",token,"state",state));
+            Map<String,Object> command=Json.parseObject(Json.write(Json.parseObject(polled.body()).get("command")));
+            assertEquals("set_preview",command.get("type"));
+            var read=post(url,"Authorization","Bearer "+token,call("get_state",Map.of()));
+            assertTrue(read.body().contains("durationSec"));assertFalse(read.body().contains("/private/hidden"));
+            assertTrue(post(url,"Authorization","Bearer "+token,call("set_preview",Map.of("timeSec",2400))).body().contains("error"));
+            assertTrue(post(url,"Authorization","Bearer "+token,call("set_preview",Map.of("path","/etc/passwd"))).body().contains("error"));
+            Map<String,Object> busy=new LinkedHashMap<>(state);busy.put("busy",true);
+            post(control,"X-Fusion-UI-Token",ApiSecurity.UI_TOKEN,Map.of("action","poll","session",token,"state",busy));
+            assertTrue(post(url,"Authorization","Bearer "+token,call("set_preview",Map.of("playing",true))).body().contains("error"));
+            post(control,"X-Fusion-UI-Token",ApiSecurity.UI_TOKEN,Map.of("action","disable"));
+        } finally {mcp.stop();app.stop(0);}
+    }
     private final HttpClient client=HttpClient.newHttpClient();
     private HttpResponse<String> post(String url, String header, String token, Object body) throws Exception {
         var builder=HttpRequest.newBuilder(URI.create(url)).header("Content-Type","application/json");
@@ -71,6 +109,10 @@ class McpServerTest {
     }
     @Test void previewBridgeValidatesShapeEncodingAndBounds() {
         assertEquals(7,McpPreview.content(previewFixture(),Map.of()).size());
+        var adaptive=new LinkedHashMap<String,Object>(previewFixture());
+        adaptive.put("adaptiveSeamPreview",true);
+        assertTrue(McpPreview.content(adaptive,Map.of()).getFirst().toString().contains("\"adaptiveSeamPreview\":true"));
+        assertTrue(McpPreview.content(previewFixture(),Map.of()).getFirst().toString().contains("\"adaptiveSeamPreview\":false"));
         assertThrows(IllegalArgumentException.class,()->McpPreview.content(Map.of("images",List.of()),Map.of()));
         List<Object> images=new ArrayList<>((List<?>)previewFixture().get("images"));
         for (Map<String,Object> invalid:List.of(
@@ -118,6 +160,53 @@ class McpServerTest {
             assertFalse(response.body().contains(ApiSecurity.UI_TOKEN));
             assertFalse(post(url,"Authorization","Bearer "+token,call("get_state",Map.of())).body().contains("image/jpeg"));
         } finally { mcp.stop();app.stop(0); }
+    }
+
+    @Test void lensModeToolChecksMetadataDomainAndReportsEffectiveMode() throws Exception {
+        McpServer mcp=new McpServer();
+        HttpServer app=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+        app.createContext("/mcp-control",mcp::control);app.start();
+        String control="http://127.0.0.1:"+app.getAddress().getPort()+"/mcp-control";
+        Map<String,Object> state=Map.of("clip","clip-1","calibration",Map.of("lensMode",0,"lensFovDeg",195),"busy",false);
+        try {
+            Map<String,Object> enabled=Json.parseObject(post(control,"X-Fusion-UI-Token",ApiSecurity.UI_TOKEN,Map.of("action","enable","state",state)).body());
+            String url=(String)enabled.get("url"),token=(String)enabled.get("token");
+            assertTrue(post(url,"Authorization","Bearer "+token,Map.of("jsonrpc","2.0","id",1,"method","tools/list")).body().contains("set_lens_mode"));
+            assertTrue(post(url,"Authorization","Bearer "+token,call("set_lens_mode",Map.of("mode","metadata_radial"))).body().contains("isError"));
+            assertTrue(post(url,"Authorization","Bearer "+token,call("set_lens_mode",Map.of("mode",0.5))).body().contains("error"));
+            assertTrue(post(url,"Authorization","Bearer "+token,call("set_lens_mode",Map.of("mode","metadata_radial","path","/secret"))).body().contains("error"));
+            assertTrue(post(url,"Authorization","Bearer "+token,call("set_calibration",Map.of("lensMode",1))).body().contains("error"));
+            assertTrue(post(url,"Authorization","Bearer "+token,call("set_lens_mode",Map.of("mode","nominal"))).body().contains("queued"));
+            Map<String,Object> supported=Map.of("clip","clip-1","calibration",Map.of("lensMode",0,"lensFovDeg",195),"busy",false,
+                    "lensModel",Map.of("metadataAvailable",true,"metadataUsable",true,"maxFovDeg",200));
+            var polled=post(control,"X-Fusion-UI-Token",ApiSecurity.UI_TOKEN,Map.of("action","poll","session",token,"state",supported));
+            assertTrue(polled.body().contains("lensMode"));
+            assertTrue(post(url,"Authorization","Bearer "+token,call("set_lens_mode",Map.of("mode","metadata_radial"))).body().contains("queued"));
+            Map<String,Object> active=Map.of("clip","clip-1","calibration",Map.of("lensMode",1,"lensFovDeg",195),"busy",false,
+                    "lensModel",Map.of("metadataAvailable",true,"metadataUsable",true,"maxFovDeg",200));
+            polled=post(control,"X-Fusion-UI-Token",ApiSecurity.UI_TOKEN,Map.of("action","poll","session",token,"state",active));
+            Map<String,Object> command=Json.parseObject(Json.write(Json.parseObject(polled.body()).get("command")));
+            assertEquals("set_calibration",command.get("type"));
+            assertEquals(1.0,Json.parseObject(Json.write(command.get("patch"))).get("lensMode"));
+            var read=post(url,"Authorization","Bearer "+token,call("get_state",Map.of()));
+            Map<String,Object> toolResult=Json.parseObject(Json.write(Json.parseObject(read.body()).get("result")));
+            Map<?,?> textBlock=(Map<?,?>)((List<?>)toolResult.get("content")).getFirst();
+            Map<String,Object> published=Json.parseObject(Json.write(Json.parseObject((String)textBlock.get("text")).get("state")));
+            Map<String,Object> model=Json.parseObject(Json.write(published.get("lensModel")));
+            assertEquals("metadata_radial",model.get("effective"));assertEquals(200.0,model.get("maxFovDeg"));
+            assertTrue(post(url,"Authorization","Bearer "+token,call("set_calibration",Map.of("lensFovDeg",201))).body().contains("isError"));
+            assertTrue(post(url,"Authorization","Bearer "+token,call("set_lens_mode",Map.of("mode","metadata_absolute"))).body().contains("isError"));
+            Map<String,Object> absolute=Map.of("clip","clip-1","calibration",Map.of("lensMode",2,"lensFovDeg",195),"busy",false,
+                    "lensModel",Map.of("metadataAvailable",true,"metadataUsable",true,"absoluteMetadataUsable",true,"maxFovDeg",200));
+            post(control,"X-Fusion-UI-Token",ApiSecurity.UI_TOKEN,Map.of("action","poll","session",token,"state",absolute));
+            assertTrue(post(url,"Authorization","Bearer "+token,call("get_state",Map.of())).body().contains("metadata_absolute"));
+            assertTrue(post(url,"Authorization","Bearer "+token,call("set_lens_mode",Map.of("mode","metadata_absolute"))).body().contains("queued"));
+            polled=post(control,"X-Fusion-UI-Token",ApiSecurity.UI_TOKEN,Map.of("action","poll","session",token,"state",absolute));
+            command=Json.parseObject(Json.write(Json.parseObject(polled.body()).get("command")));
+            assertEquals(2.0,Json.parseObject(Json.write(command.get("patch"))).get("lensMode"));
+            assertTrue(post(url,"Authorization","Bearer "+token,call("set_calibration",Map.of("lensFovDeg",201))).body().contains("isError"));
+            assertTrue(post(url,"Authorization","Bearer "+token,call("set_lens_mode",Map.of("mode","nominal"))).body().contains("queued"));
+        } finally {mcp.stop();app.stop(0);}
     }
 
 }

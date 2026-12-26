@@ -1,0 +1,370 @@
+{
+  "timeSec": 0,
+  "metadata": {
+    "status": "Experimental metadata modes. Absolute capture convention validated on clip 0640 against Fusion Studio; CTRX, depth translation and other cameras remain unverified.",
+    "fingerprint": "79c121b6eb68989b1c25ebe980102283999b05b309b87d25cf480ce082ff2029",
+    "captureWidths": [
+      {
+        "captureWidth": 3104,
+        "encodedWidth": 2704,
+        "widthScale": 0.8711340206185567
+      },
+      {
+        "captureWidth": 3136,
+        "encodedWidth": 1568,
+        "widthScale": 0.5
+      },
+      {
+        "captureWidth": 3104,
+        "encodedWidth": 3104,
+        "widthScale": 1
+      },
+      {
+        "captureWidth": 3104,
+        "encodedWidth": 736,
+        "widthScale": 0.23711340206185566
+      }
+    ],
+    "geometry": {
+      "SIZW": [
+        6.2
+      ],
+      "CALH": [
+        3000
+      ],
+      "CAPW": [
+        3104
+      ],
+      "HEHC": [
+        0
+      ],
+      "SHFZ": [
+        33.821003383027374
+      ],
+      "SHFY": [
+        0.48249424845562383
+      ],
+      "SHFX": [
+        16.023357847806995
+      ],
+      "WEWC": [
+        2704,
+        3104,
+        1568,
+        3136,
+        3104,
+        3104,
+        736,
+        3104
+      ],
+      "CALW": [
+        4000
+      ],
+      "SIZH": [
+        4.65
+      ],
+      "CAPH": [
+        3000
+      ],
+      "ANGZ": [
+        0.2544789732227081
+      ],
+      "ANGY": [
+        180.00329889637501
+      ],
+      "ANGX": [
+        -0.17928874828593588
+      ]
+    },
+    "factoryMappingVerified": false,
+    "front": {
+      "centerX": -249.03351629610603,
+      "auxiliary": {
+        "LCTO": [
+          3638,
+          4096,
+          1424
+        ],
+        "HCTR": [
+          2572,
+          4096,
+          2189
+        ],
+        "HCTO": [
+          2541,
+          4096,
+          2205
+        ],
+        "LCTR": [
+          3701,
+          4096,
+          1414
+        ]
+      },
+      "maxHalfFovDeg": 100,
+      "polynomial": [
+        1097.6053775946862,
+        -66.33457427635696,
+        22.838836935346773,
+        -34.40509249518386
+      ],
+      "centerY": 3.581090861534323
+    },
+    "available": true,
+    "back": {
+      "centerX": -277.40531768854225,
+      "auxiliary": {
+        "LCTO": [
+          3735,
+          4096,
+          1398
+        ],
+        "HCTR": [
+          2544,
+          4096,
+          2211
+        ],
+        "HCTO": [
+          2497,
+          4096,
+          2259
+        ],
+        "LCTR": [
+          3803,
+          4096,
+          1384
+        ]
+      },
+      "maxHalfFovDeg": 100,
+      "polynomial": [
+        1097.0525710932727,
+        -68.09948944527474,
+        24.686870932191553,
+        -34.88176412791656
+      ],
+      "centerY": 6.278283082094196
+    }
+  },
+  "originals": {
+    "front": {
+      "streams": [
+        {
+          "width": 2704,
+          "height": 2624,
+          "pix_fmt": "yuvj420p",
+          "color_range": "tv",
+          "color_space": "bt709",
+          "color_transfer": "bt709",
+          "color_primaries": "bt709",
+          "duration": "420.420000"
+        }
+      ]
+    },
+    "back": {
+      "streams": [
+        {
+          "width": 2704,
+          "height": 2624,
+          "pix_fmt": "yuvj420p",
+          "color_range": "tv",
+          "color_space": "bt709",
+          "color_transfer": "bt709",
+          "color_primaries": "bt709",
+          "duration": "420.420000"
+        }
+      ]
+    }
+  },
+  "reference": {
+    "streams": [
+      {
+        "width": 3840,
+        "height": 1920,
+        "pix_fmt": "yuv420p",
+        "color_space": "bt709",
+        "color_transfer": "bt709",
+        "color_primaries": "bt709",
+        "duration": "2298.264932",
+        "side_data_list": [
+          {}
+        ]
+      }
+    ]
+  },
+  "variants": [
+    {
+      "name": "original-neutral",
+      "parameters": {
+        "sourceFront": "/Users/doug/2018-12-28/100GFRNT/GPFR0640.MP4",
+        "sourceBack": "/Users/doug/2018-12-28/100GBACK/GPBK0640.MP4",
+        "width": 2560,
+        "height": 1280,
+        "lensMode": 2,
+        "lensFovDeg": 195,
+        "featherDeg": 12,
+        "backYawDeg": 0,
+        "backPitchDeg": 0,
+        "backRollDeg": 0,
+        "frontGain": 1,
+        "backGain": 1,
+        "frontSat": 1,
+        "backSat": 1,
+        "edgeLift": 0,
+        "frontCenterX": 0.5,
+        "frontCenterY": 0.5,
+        "backCenterX": 0.5,
+        "backCenterY": 0.5,
+        "frontRadius": 0.453,
+        "backRadius": 0.453,
+        "frontSyncSec": 0,
+        "backSyncSec": 0,
+        "stabilize": "true",
+        "startSec": 0,
+        "endSec": 0.12,
+        "frontRedGain": 1,
+        "frontGreenGain": 1,
+        "frontBlueGain": 1,
+        "backRedGain": 1,
+        "backGreenGain": 1,
+        "backBlueGain": 1,
+        "front": "/Users/doug/2018-12-28/100GFRNT/GPFR0640.MP4",
+        "back": "/Users/doug/2018-12-28/100GBACK/GPBK0640.MP4",
+        "out": "/private/tmp/fusion-0640-raw-baseline-bt709/original-neutral.mp4"
+      },
+      "output": {
+        "streams": [
+          {
+            "width": 2560,
+            "height": 1280,
+            "pix_fmt": "yuv420p",
+            "color_range": "tv",
+            "color_space": "bt709",
+            "color_transfer": "bt709",
+            "color_primaries": "bt709",
+            "duration": "0.100100",
+            "side_data_list": [
+              {}
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "prepared-neutral",
+      "parameters": {
+        "sourceFront": "/Users/doug/2018-12-28/100GFRNT/GPFR0640.MP4",
+        "sourceBack": "/Users/doug/2018-12-28/100GBACK/GPBK0640.MP4",
+        "width": 2560,
+        "height": 1280,
+        "lensMode": 2,
+        "lensFovDeg": 195,
+        "featherDeg": 12,
+        "backYawDeg": 0,
+        "backPitchDeg": 0,
+        "backRollDeg": 0,
+        "frontGain": 1,
+        "backGain": 1,
+        "frontSat": 1,
+        "backSat": 1,
+        "edgeLift": 0,
+        "frontCenterX": 0.5,
+        "frontCenterY": 0.5,
+        "backCenterX": 0.5,
+        "backCenterY": 0.5,
+        "frontRadius": 0.453,
+        "backRadius": 0.453,
+        "frontSyncSec": 0,
+        "backSyncSec": 0,
+        "stabilize": "true",
+        "startSec": 0,
+        "endSec": 0.12,
+        "frontRedGain": 1,
+        "frontGreenGain": 1,
+        "frontBlueGain": 1,
+        "backRedGain": 1,
+        "backGreenGain": 1,
+        "backBlueGain": 1,
+        "front": "/Users/doug/2018-12-28/.fusionstudio/prepared/ec5e1b4e50ca_front.mp4",
+        "back": "/Users/doug/2018-12-28/.fusionstudio/prepared/ec5e1b4e50ca_back.mp4",
+        "out": "/private/tmp/fusion-0640-raw-baseline-bt709/prepared-neutral.mp4"
+      },
+      "output": {
+        "streams": [
+          {
+            "width": 2560,
+            "height": 1280,
+            "pix_fmt": "yuv420p",
+            "color_range": "tv",
+            "color_space": "bt709",
+            "color_transfer": "bt709",
+            "color_primaries": "bt709",
+            "duration": "0.100100",
+            "side_data_list": [
+              {}
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "prepared-saved-gains",
+      "parameters": {
+        "sourceFront": "/Users/doug/2018-12-28/100GFRNT/GPFR0640.MP4",
+        "sourceBack": "/Users/doug/2018-12-28/100GBACK/GPBK0640.MP4",
+        "width": 2560,
+        "height": 1280,
+        "lensMode": 2,
+        "lensFovDeg": 195,
+        "featherDeg": 12,
+        "backYawDeg": 0,
+        "backPitchDeg": 0,
+        "backRollDeg": 0,
+        "frontGain": 0.9,
+        "backGain": 1.2,
+        "frontSat": 1,
+        "backSat": 1,
+        "edgeLift": 0,
+        "frontCenterX": 0.5,
+        "frontCenterY": 0.5,
+        "backCenterX": 0.5,
+        "backCenterY": 0.5,
+        "frontRadius": 0.453,
+        "backRadius": 0.453,
+        "frontSyncSec": 0,
+        "backSyncSec": 0,
+        "stabilize": "true",
+        "startSec": 0,
+        "endSec": 0.12,
+        "frontRedGain": 1,
+        "frontGreenGain": 1,
+        "frontBlueGain": 1,
+        "backRedGain": 1,
+        "backGreenGain": 1,
+        "backBlueGain": 1,
+        "front": "/Users/doug/2018-12-28/.fusionstudio/prepared/ec5e1b4e50ca_front.mp4",
+        "back": "/Users/doug/2018-12-28/.fusionstudio/prepared/ec5e1b4e50ca_back.mp4",
+        "out": "/private/tmp/fusion-0640-raw-baseline-bt709/prepared-saved-gains.mp4"
+      },
+      "output": {
+        "streams": [
+          {
+            "width": 2560,
+            "height": 1280,
+            "pix_fmt": "yuv420p",
+            "color_range": "tv",
+            "color_space": "bt709",
+            "color_transfer": "bt709",
+            "color_primaries": "bt709",
+            "duration": "0.100100",
+            "side_data_list": [
+              {}
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "liveAppModified": false,
+  "sidecarSha256": "9f1081c004a143f6c92ea9c84d2fb73856a9233b7ceea006d4d6804866ab2c68",
+  "note": "Reference MP4 color settings are not inferred from screenshots. No proprietary GoPro grade is reproduced. Heading alternative is an exact half-width cyclic pixel shift, not a lens-model change."
+}

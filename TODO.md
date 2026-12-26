@@ -31,6 +31,9 @@
 
 ## In Progress / Next Up
 
+- [ ] **Adaptive Seam Placement:** Experimental preview toggle implements GPU overlap costs, two seam paths and temporal smoothing. Visual playback acceptance and deterministic export analysis/baking remain. See `ADAPTIVE_SEAMS.md`.
+- [ ] **Time-Varying Exposure Matching:** Fixed 0.90/1.20 gains failed most original-frame checks across clip 0640; validate live proxy transfer functions and add bounded temporal exposure matching.
+
 - [X] **Direct GoPro Fusion USB / SD Card Device Detection & Import:** Detect Fusion SD card folders under /Volumes and USB cameras via ioreg; select and import dual-card clips into a local workspace from the sidebar.
 
 - [X] **Preprocess & Topaz-Style Video Enhancement Pipeline:** Preprocess / Enhance Footage screen with `hqdn3d` temporal denoise, CAS detail sharpening, auto lens exposure/color match, 2704×2704 master / 2048×2048 fast targets, a sequential per-clip queue (live progress + cancel), and automatic use of the prepared pair for preview proxies and exports with **Prepared** badges in the sidebar.

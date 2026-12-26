@@ -10,6 +10,10 @@ uniform float uAspect;           // Viewport width / height
 
 // Lens calibration parameters (defaults tuned for GoPro Fusion ~195 deg lenses)
 uniform bool uCalibrated;
+uniform bool uAbsolute;
+uniform vec2 uCaptureSize;
+uniform vec2 uFactoryCenterY;
+uniform mat3 uFactoryBack;
 uniform vec4 uFrontPoly;
 uniform vec4 uBackPoly;
 uniform float uLensFovRad;       // Default: radians(195.0)
@@ -32,6 +36,11 @@ uniform bool uAlignmentMarkers;
 uniform vec2 uFrontMarkers[8];
 uniform vec2 uBackMarkers[8];
 uniform vec3 uMarkerColors[8];
+uniform bool uAdaptiveSeam;
+uniform sampler2D uSeamOffsets;
+uniform float uSeamSearchRad;
+uniform float uSeamMarginRad;
+uniform float uSeamAnalysisSign;
 
 varying vec2 vUv;
 
@@ -98,13 +107,24 @@ float lensFraction(float a, bool backLens) {
     return lensRadial(a, p) / lensRadial(uLensFovRad * 0.5, p);
 }
 
+vec2 lensUv(float alpha, float phi, vec2 center, float radius, bool backLens) {
+    if (uAbsolute) {
+        vec4 p = backLens ? uBackPoly : uFrontPoly;
+        float r = lensRadial(alpha, p) * radius / 0.453;
+        float dy = backLens ? uFactoryCenterY.y : uFactoryCenterY.x;
+        return center + vec2(0.0, dy / uCaptureSize.y)
+            + r * vec2(cos(phi), sin(phi)) / uCaptureSize;
+    }
+    float r = lensFraction(alpha, backLens) * radius;
+    return center + vec2(r * cos(phi), r * sin(phi) * uTexAspect);
+}
+
 vec3 projectedMarker(vec3 color, vec3 ray, vec2 center, float radius, bool backLens) {
     float alpha = acos(clamp(ray.z, -1.0, 1.0));
     // Picks near the sensor rim must remain visible even outside the calibrated
     // image cutoff. Only the footage, not the diagnostic marker, uses that cutoff.
     float phi = atan(ray.y, ray.x);
-    float r = lensFraction(alpha, backLens) * radius;
-    vec2 uv = center + vec2(r * cos(phi), r * sin(phi) * uTexAspect);
+    vec2 uv = lensUv(alpha, phi, center, radius, backLens);
     return sourceMarker(color, uv, backLens);
 }
 
@@ -131,11 +151,10 @@ vec4 sampleFisheye(sampler2D tex, vec3 dir, vec2 center, float radius, bool back
     if (alpha > maxHalfFov) {
         return vec4(0.0);
     }
-    float r = lensFraction(alpha, backLens) * radius;
     float phi = atan(dir.y, dir.x);
     // Scale the Y offset by the sensor aspect (2704/2624) so the 90-degree
     // stitch boundary is a true circle in pixel space, not an oval in UV space.
-    vec2 uv = center + vec2(r * cos(phi), r * sin(phi) * uTexAspect);
+    vec2 uv = lensUv(alpha, phi, center, radius, backLens);
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
         return vec4(0.0);
     }
@@ -169,7 +188,44 @@ vec3 seamGuides(vec3 color, vec3 ray) {
     return color;
 }
 
+vec3 backRay(vec3 body) {
+    return uAbsolute ? uFactoryBack * eulerToMat3(uBackEulerOffset) * body
+        : eulerToMat3(vec3(PI, 0.0, 0.0) + uBackEulerOffset) * body;
+}
+
+vec4 correctedLens(vec3 body, bool back) {
+    vec4 col = back ? sampleFisheye(uBackTex, backRay(body), uBackCenter, uBackRadius, true)
+        : sampleFisheye(uFrontTex, body, uFrontCenter, uFrontRadius, false);
+    col.rgb *= back ? uBackGain * uBackRgbGain : uFrontGain * uFrontRgbGain;
+    float luma = dot(col.rgb, vec3(0.299, 0.587, 0.114));
+    col.rgb = mix(vec3(luma), col.rgb, back ? uBackSat : uFrontSat);
+    return col;
+}
+
+vec3 overlapRay(float alpha, float phi) {
+    return vec3(uSeamAnalysisSign * cos(phi) * sin(alpha), sin(phi) * sin(alpha), cos(alpha));
+}
+
 void main() {
+    // Tiny body-space cost grid. Both lenses use exactly the footage projection
+    // and color correction. No stabilization or diagnostic overlays enter costs.
+    if (uMode == 4) {
+        float alpha = PI * 0.5 + (vUv.x * 2.0 - 1.0) * (33.0 / 32.0) * uSeamSearchRad;
+        float phi = (vUv.y - 0.5) * PI;
+        vec3 body = overlapRay(alpha, phi);
+        vec4 f = correctedLens(body, false), b = correctedLens(body, true);
+        if (f.a < 0.5 || b.a < 0.5) { gl_FragColor = vec4(1.0, 0.0, 0.0, 1.0); return; }
+        float delta = radians(0.3);
+        vec4 fl = correctedLens(overlapRay(alpha - delta, phi), false);
+        vec4 fr = correctedLens(overlapRay(alpha + delta, phi), false);
+        vec4 bl = correctedLens(overlapRay(alpha - delta, phi), true);
+        vec4 br = correctedLens(overlapRay(alpha + delta, phi), true);
+        float mismatch = length(f.rgb - b.rgb) * 0.57735027;
+        float edge = (length(fl.rgb - fr.rgb) + length(bl.rgb - br.rgb)) * 0.28867513;
+        float sceneLuma = dot((f.rgb + b.rgb) * 0.5, vec3(0.299, 0.587, 0.114));
+        gl_FragColor = vec4(clamp(mismatch + 0.5 * edge, 0.0, 1.0), 1.0, clamp(sceneLuma, 0.0, 1.0), 1.0);
+        return;
+    }
     // Raw lens preview modes share exactly the same source-space guide mapping.
     if (uMode == 2 || uMode == 3) {
         bool back = uMode == 3;
@@ -205,7 +261,7 @@ void main() {
 
     // Front lens looks along +Z; Back lens looks along -Z (rotated 180 deg around Y + calibration offset)
     vec3 rayFront = rayBody;
-    vec3 rayBack = eulerToMat3(vec3(PI, 0.0, 0.0) + uBackEulerOffset) * rayBody;
+    vec3 rayBack = backRay(rayBody);
 
     float alphaFront = acos(clamp(rayFront.z, -1.0, 1.0));
     float halfFov = uLensFovRad * 0.5;
@@ -215,9 +271,19 @@ void main() {
     float blendStart = (PI * 0.5) - (featherRad * 0.5);
     float blendEnd   = (PI * 0.5) + (featherRad * 0.5);
     float wBack = smoothstep(blendStart, blendEnd, alphaFront);
+    if (uAdaptiveSeam) {
+        float row = (atan(rayBody.y, abs(rayBody.x)) + PI * 0.5) / PI;
+        vec2 offsets = (texture2D(uSeamOffsets, vec2(0.5, row)).rg * 2.0 - 1.0) * uSeamSearchRad;
+        float offset = rayBody.x < 0.0 ? offsets.x : offsets.y;
+        // Keep the entire blend inside both optical domains, even when the path
+        // moves. User feather remains an upper bound, not a new lens FOV.
+        float halfWidth = max(radians(0.15), min(featherRad * 0.5, halfFov - PI * 0.5 - abs(offset) - uSeamMarginRad));
+        float boundary = PI * 0.5 + offset;
+        wBack = smoothstep(boundary - halfWidth, boundary + halfWidth, alphaFront);
+    }
 
-    vec4 colFront = (wBack < 1.0) ? sampleFisheye(uFrontTex, rayFront, uFrontCenter, uFrontRadius, false) : vec4(0.0);
-    vec4 colBack  = (wBack > 0.0) ? sampleFisheye(uBackTex, rayBack, uBackCenter, uBackRadius, true) : vec4(0.0);
+    vec4 colFront = (uAdaptiveSeam || wBack < 1.0) ? sampleFisheye(uFrontTex, rayFront, uFrontCenter, uFrontRadius, false) : vec4(0.0);
+    vec4 colBack  = (uAdaptiveSeam || wBack > 0.0) ? sampleFisheye(uBackTex, rayBack, uBackCenter, uBackRadius, true) : vec4(0.0);
 
     // Front lens exposure, per-channel white balance and saturation.
     colFront.rgb *= uFrontGain * uFrontRgbGain;
@@ -229,6 +295,11 @@ void main() {
     colBack.rgb *= uBackGain * uBackRgbGain;
     float luma = dot(colBack.rgb, vec3(0.299, 0.587, 0.114));
     colBack.rgb = mix(vec3(luma), colBack.rgb, uBackSat);
+
+    if (uAdaptiveSeam) {
+        if (colFront.a < 0.5 && colBack.a > 0.5) wBack = 1.0;
+        if (colBack.a < 0.5 && colFront.a > 0.5) wBack = 0.0;
+    }
 
     gl_FragColor = mix(colFront, colBack, wBack);
     // Both picked features stay visible even when the feather hides one lens.

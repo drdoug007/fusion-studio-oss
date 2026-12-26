@@ -94,3 +94,76 @@ Verified in this implementation:
 - Native inspection, the local HTTP endpoint, and short exports exercised on the originals.
 
 There is **no claim of a fully validated factory calibration or measured seam improvement yet**. The implemented mode provides a controlled comparison to gather that missing evidence while keeping the current model available.
+
+## Follow-up: capture metadata completeness
+
+The reader now also decodes GPMF `s` as signed big-endian 16-bit integers. This
+recovers fields that the earlier reader silently skipped: `WEWC` and `HEHC`.
+The inspected recording contains these `WEWC` pairs:
+
+| Encoded width | Capture width | Width scale |
+| --- | --- | --- |
+| 2704 | 3104 | 0.871134 |
+| 1568 | 3136 | 0.5 |
+| 3104 | 3104 | 1 |
+| 736 | 3104 | 0.237113 |
+
+`HEHC` is `[0]`. Its role in vertical scaling or cropping remains unresolved.
+The reader preserves the raw signed values and exposes the paired width entries
+through `captureWidths`. The four unsigned-short lens vectors `LCTO`, `LCTR`,
+`HCTO`, and `HCTR` are now retained in each lens's `auxiliary` object too.
+Their color-related or geometric meaning has not been established.
+
+These tables make it clear that a single calibration-to-video scale cannot be
+assumed for every recording mode. They do not establish crop origins, axis
+orientation, or the manufacturer's exact polynomial. `factoryMappingVerified`
+is explicitly false. No center, extrinsic, or rendering behavior changes are
+introduced by decoding these previously omitted fields.
+
+A frame exported by the original Fusion Studio, matching an identified source
+frame, would provide a reference for the next projection-convention validation.
+Distant marker correspondences at both seams are also needed; the nearby umbrella
+in clip 0641 cannot independently distinguish optical errors from parallax.
+
+A usable rendered reference was subsequently located for clip 0640. Inspection
+also exposed and corrected a stabilization coordinate mismatch before further
+lens evaluation. See [Clip 0640 reference comparison](REFERENCE_0640_COMPARISON.md)
+for the evidence, remaining limits, and preprocessing guidance.
+
+## Opt-in absolute capture mode (`lensMode=2`)
+
+The frozen candidate passed the combined 0640 held-out numerical gate at five
+times (180, 260, 315, 350, 375 seconds), without retuning. Reference angular RMS
+on identical baseline-supported landmarks was 14.7586° → 0.2556° left (427 points)
+and 15.3893° → 0.3120° right (184 points). Both lenses and multiple frames support
+each seam. See [the follow-up report](calibration-results/0640-fixed/REPORT.md).
+These are reference angular correspondence errors, not direct seam-edge gaps.
+
+After restarting the app, choose **Metadata absolute (experimental)** in Stitch
+Geometry to compare. Nominal (`0`) remains the default; normalized radial (`1`)
+keeps its existing behavior. No saved clip calibration is changed by validation
+or by adding the button. Selecting the mode uses the normal auto-save workflow.
+
+The absolute model uses `P(angle)` in capture pixels, `CAPW`/`CAPH` for axis
+scaling, X center 0.5, and Y-up center `0.5 + CTRY/CAPH`. Back local-to-body is
+intrinsic `Rx(ANGX) * Ry(ANGY) * Rz(ANGZ)`; texture lookup uses its transpose.
+The shader applies the existing user Back correction first in body space, then
+the factory body-to-Back matrix. Marker inversion reverses that order exactly.
+Manual centers offset the factory baseline, and radii scale it relative to 0.453.
+For a clean comparison, inspect/reset previous manual geometry corrections.
+
+FOV sets the image cutoff only, so FOV fitting is disabled in this mode. It
+does not renormalize the polynomial or silently implement a distance preset.
+Exports require matching original metadata, supported FOV and complete capture
+geometry. Their cache is separate from normalized maps; unsupported rays map
+to black, and texture UVs convert to integer pixels using pixel centers.
+MCP selects this mode with `set_lens_mode({"mode":"metadata_absolute"})` and
+exposes `absoluteMetadataUsable` separately from normalized availability.
+
+Independent SciPy point fixtures check preview lookup mathematics, export maps
+and marker inversion. Manual correction round trips and fit acceptance are
+tested too. A live GPU viewport/seam inspection has not been completed in this
+follow-up, so the mode remains opt-in. The evidence supports this camera/clip's
+candidate, not every Fusion recording mode or unique manufacturer conventions.
+`CTRX`, depth translation, and auxiliary lens vectors remain unapplied;
+`factoryMappingVerified` remains false. Preprocessing and source sync are unchanged.

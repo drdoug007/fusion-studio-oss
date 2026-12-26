@@ -1,0 +1,3996 @@
+{
+  "sourceFiles": {
+    "front": "/Users/doug/2018-12-28/100GFRNT/GPFR0640.MP4",
+    "back": "/Users/doug/2018-12-28/100GBACK/GPBK0640.MP4",
+    "reference": "/Volumes/External/rendered/VIDEO_0640.mp4"
+  },
+  "metadataFingerprint": "79c121b6eb68989b1c25ebe980102283999b05b309b87d25cf480ce082ff2029",
+  "referenceOffsetSec": 0,
+  "trainingTimes": [
+    0.0,
+    30.0,
+    330.0
+  ],
+  "validationTimes": [
+    315.0,
+    375.0
+  ],
+  "referenceRois": [
+    [
+      0.5,
+      0.3,
+      1.0,
+      0.6
+    ],
+    [
+      0.4,
+      0.45,
+      0.5,
+      0.56
+    ]
+  ],
+  "descriptorRatio": 0.68,
+  "affineSeamFeatures": true,
+  "method": "Mutual RootSIFT ratio matches with leave-one-out pixel-affine consistency filtering; no image reprojection. Training-only candidate selection by reference angular RMS at both seams; held-out time validation. Pose fits use non-seam landmarks only. Gate compares identical baseline-supported landmarks, requires both lenses and multiple validation frames at each seam. Direct shared-reference pairs are supplemental, not the primary error measure.",
+  "validatorSha256": "ff857939ec133cee81b10c0145ec743b0da71ed35f2b324610d7369ead1d3417",
+  "observationSha256": "c9adeea1a6cd923b2fa77875bdd16b4fb88ff91d263e9ee6ece127c2eea73527",
+  "oddPowerCandidateInvertible": false,
+  "applicationChanged": false,
+  "acceptance": {
+    "passed": false,
+    "reasons": [
+      "right: insufficient front lens support",
+      "right: needs support on at least two validation frames"
+    ],
+    "commonReferenceComparison": {
+      "left": {
+        "baseline": {
+          "count": 302,
+          "unsupportedCount": 0,
+          "rmsDeg": 14.883246149998255,
+          "medianDeg": 11.38564476233627,
+          "p90Deg": 23.372857582606244
+        },
+        "candidate": {
+          "count": 302,
+          "unsupportedCount": 0,
+          "rmsDeg": 0.26904625234374663,
+          "medianDeg": 0.21164471921897798,
+          "p90Deg": 0.41718909345403116
+        },
+        "missingBaselineSupport": 0
+      },
+      "right": {
+        "baseline": {
+          "count": 69,
+          "unsupportedCount": 0,
+          "rmsDeg": 7.610882172431063,
+          "medianDeg": 5.964328988600135,
+          "p90Deg": 7.6565538280692484
+        },
+        "candidate": {
+          "count": 69,
+          "unsupportedCount": 0,
+          "rmsDeg": 0.4531542525459782,
+          "medianDeg": 0.3088315563561549,
+          "p90Deg": 0.6834662448488918
+        },
+        "missingBaselineSupport": 0
+      }
+    }
+  },
+  "baseline": {
+    "hypothesis": {
+      "name": "nominal",
+      "radial": "nominal",
+      "center": "encoded_midpoint",
+      "rotation_order": "nominal",
+      "inverse": false
+    },
+    "scores": {
+      "training": {
+        "paired": {
+          "left": {
+            "count": 0,
+            "unsupportedCount": 3,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          },
+          "right": {
+            "count": 0,
+            "unsupportedCount": 3,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          }
+        },
+        "reference": {
+          "left": {
+            "count": 460,
+            "unsupportedCount": 24,
+            "rmsDeg": 8.557442284492103,
+            "medianDeg": 5.836458784065286,
+            "p90Deg": 15.388462387603042
+          },
+          "right": {
+            "count": 180,
+            "unsupportedCount": 21,
+            "rmsDeg": 19.77271905268936,
+            "medianDeg": 21.551713860893148,
+            "p90Deg": 23.880830758053087
+          }
+        }
+      },
+      "validation": {
+        "paired": {
+          "left": {
+            "count": 0,
+            "unsupportedCount": 2,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          },
+          "right": {
+            "count": 0,
+            "unsupportedCount": 0,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          }
+        },
+        "reference": {
+          "left": {
+            "count": 302,
+            "unsupportedCount": 15,
+            "rmsDeg": 14.883246149998255,
+            "medianDeg": 11.38564476233627,
+            "p90Deg": 23.372857582606244
+          },
+          "right": {
+            "count": 69,
+            "unsupportedCount": 0,
+            "rmsDeg": 7.610882172431063,
+            "medianDeg": 5.964328988600135,
+            "p90Deg": 7.6565538280692484
+          }
+        }
+      }
+    },
+    "frames": [
+      {
+        "relativePoseMismatchDeg": 19.578036854354366,
+        "time": 0.0,
+        "phase": "training",
+        "matches": [
+          426,
+          399
+        ],
+        "pairs": 3,
+        "poseRegistered": true,
+        "reference": {
+          "left": {
+            "count": 169,
+            "unsupportedCount": 16,
+            "rmsDeg": 11.5740939587165,
+            "medianDeg": 8.892803423911177,
+            "p90Deg": 16.3123482978392
+          },
+          "right": {
+            "count": 0,
+            "unsupportedCount": 0,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          }
+        },
+        "paired": {
+          "left": {
+            "count": 0,
+            "unsupportedCount": 3,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          },
+          "right": {
+            "count": 0,
+            "unsupportedCount": 0,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          }
+        }
+      },
+      {
+        "relativePoseMismatchDeg": 19.898687966789176,
+        "time": 30.0,
+        "phase": "training",
+        "matches": [
+          163,
+          612
+        ],
+        "pairs": 0,
+        "poseRegistered": true,
+        "reference": {
+          "left": {
+            "count": 141,
+            "unsupportedCount": 7,
+            "rmsDeg": 7.962758408866279,
+            "medianDeg": 5.555274860722031,
+            "p90Deg": 15.13122757454152
+          },
+          "right": {
+            "count": 0,
+            "unsupportedCount": 0,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          }
+        },
+        "paired": {
+          "left": {
+            "count": 0,
+            "unsupportedCount": 0,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          },
+          "right": {
+            "count": 0,
+            "unsupportedCount": 0,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          }
+        }
+      },
+      {
+        "relativePoseMismatchDeg": 24.970209055620284,
+        "time": 315.0,
+        "phase": "validation",
+        "matches": [
+          158,
+          674
+        ],
+        "pairs": 2,
+        "poseRegistered": true,
+        "reference": {
+          "left": {
+            "count": 273,
+            "unsupportedCount": 15,
+            "rmsDeg": 15.275689966485501,
+            "medianDeg": 16.000617425114154,
+            "p90Deg": 23.48701261532106
+          },
+          "right": {
+            "count": 0,
+            "unsupportedCount": 0,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          }
+        },
+        "paired": {
+          "left": {
+            "count": 0,
+            "unsupportedCount": 2,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          },
+          "right": {
+            "count": 0,
+            "unsupportedCount": 0,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          }
+        }
+      },
+      {
+        "relativePoseMismatchDeg": 15.91997680740299,
+        "time": 330.0,
+        "phase": "training",
+        "matches": [
+          33,
+          786
+        ],
+        "pairs": 3,
+        "poseRegistered": true,
+        "reference": {
+          "left": {
+            "count": 150,
+            "unsupportedCount": 1,
+            "rmsDeg": 3.7473163255836788,
+            "medianDeg": 2.915783298969279,
+            "p90Deg": 5.937812896195029
+          },
+          "right": {
+            "count": 180,
+            "unsupportedCount": 21,
+            "rmsDeg": 19.77271905268936,
+            "medianDeg": 21.551713860893148,
+            "p90Deg": 23.880830758053087
+          }
+        },
+        "paired": {
+          "left": {
+            "count": 0,
+            "unsupportedCount": 0,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          },
+          "right": {
+            "count": 0,
+            "unsupportedCount": 3,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          }
+        }
+      },
+      {
+        "relativePoseMismatchDeg": 14.891130614856305,
+        "time": 375.0,
+        "phase": "validation",
+        "matches": [
+          337,
+          360
+        ],
+        "pairs": 0,
+        "poseRegistered": true,
+        "reference": {
+          "left": {
+            "count": 29,
+            "unsupportedCount": 0,
+            "rmsDeg": 10.492487692609854,
+            "medianDeg": 10.428190119771076,
+            "p90Deg": 11.913449827267614
+          },
+          "right": {
+            "count": 69,
+            "unsupportedCount": 0,
+            "rmsDeg": 7.610882172431063,
+            "medianDeg": 5.964328988600135,
+            "p90Deg": 7.6565538280692484
+          }
+        },
+        "paired": {
+          "left": {
+            "count": 0,
+            "unsupportedCount": 0,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          },
+          "right": {
+            "count": 0,
+            "unsupportedCount": 0,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          }
+        }
+      }
+    ]
+  },
+  "metadataNormalized": {
+    "hypothesis": {
+      "name": "metadata_normalized",
+      "radial": "normalized_quartic",
+      "center": "encoded_midpoint",
+      "rotation_order": "nominal",
+      "inverse": false
+    },
+    "scores": {
+      "training": {
+        "paired": {
+          "left": {
+            "count": 0,
+            "unsupportedCount": 3,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          },
+          "right": {
+            "count": 0,
+            "unsupportedCount": 3,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          }
+        },
+        "reference": {
+          "left": {
+            "count": 460,
+            "unsupportedCount": 24,
+            "rmsDeg": 4.731918697690284,
+            "medianDeg": 3.8911943191823255,
+            "p90Deg": 7.193648666120801
+          },
+          "right": {
+            "count": 180,
+            "unsupportedCount": 21,
+            "rmsDeg": 7.99523844137917,
+            "medianDeg": 7.009029004892675,
+            "p90Deg": 11.317750787897443
+          }
+        }
+      },
+      "validation": {
+        "paired": {
+          "left": {
+            "count": 0,
+            "unsupportedCount": 2,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          },
+          "right": {
+            "count": 0,
+            "unsupportedCount": 0,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          }
+        },
+        "reference": {
+          "left": {
+            "count": 302,
+            "unsupportedCount": 15,
+            "rmsDeg": 6.270158031629734,
+            "medianDeg": 5.252039166681225,
+            "p90Deg": 9.392053949025454
+          },
+          "right": {
+            "count": 69,
+            "unsupportedCount": 0,
+            "rmsDeg": 6.609452742666589,
+            "medianDeg": 6.396169597204022,
+            "p90Deg": 8.443862024705929
+          }
+        }
+      }
+    },
+    "frames": [
+      {
+        "relativePoseMismatchDeg": 4.342424699021594,
+        "time": 0.0,
+        "phase": "training",
+        "matches": [
+          426,
+          399
+        ],
+        "pairs": 3,
+        "poseRegistered": true,
+        "reference": {
+          "left": {
+            "count": 169,
+            "unsupportedCount": 16,
+            "rmsDeg": 5.718489184370817,
+            "medianDeg": 4.597089021808609,
+            "p90Deg": 8.610354583808915
+          },
+          "right": {
+            "count": 0,
+            "unsupportedCount": 0,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          }
+        },
+        "paired": {
+          "left": {
+            "count": 0,
+            "unsupportedCount": 3,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          },
+          "right": {
+            "count": 0,
+            "unsupportedCount": 0,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          }
+        }
+      },
+      {
+        "relativePoseMismatchDeg": 5.356558395711267,
+        "time": 30.0,
+        "phase": "training",
+        "matches": [
+          163,
+          612
+        ],
+        "pairs": 0,
+        "poseRegistered": true,
+        "reference": {
+          "left": {
+            "count": 141,
+            "unsupportedCount": 7,
+            "rmsDeg": 4.559743482774653,
+            "medianDeg": 3.776104539711268,
+            "p90Deg": 6.930599071229748
+          },
+          "right": {
+            "count": 0,
+            "unsupportedCount": 0,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          }
+        },
+        "paired": {
+          "left": {
+            "count": 0,
+            "unsupportedCount": 0,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          },
+          "right": {
+            "count": 0,
+            "unsupportedCount": 0,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          }
+        }
+      },
+      {
+        "relativePoseMismatchDeg": 8.946594901077864,
+        "time": 315.0,
+        "phase": "validation",
+        "matches": [
+          158,
+          674
+        ],
+        "pairs": 2,
+        "poseRegistered": true,
+        "reference": {
+          "left": {
+            "count": 273,
+            "unsupportedCount": 15,
+            "rmsDeg": 6.271880400253879,
+            "medianDeg": 5.210970097882827,
+            "p90Deg": 9.384166849585865
+          },
+          "right": {
+            "count": 0,
+            "unsupportedCount": 0,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          }
+        },
+        "paired": {
+          "left": {
+            "count": 0,
+            "unsupportedCount": 2,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          },
+          "right": {
+            "count": 0,
+            "unsupportedCount": 0,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          }
+        }
+      },
+      {
+        "relativePoseMismatchDeg": 11.107095119393318,
+        "time": 330.0,
+        "phase": "training",
+        "matches": [
+          33,
+          786
+        ],
+        "pairs": 3,
+        "poseRegistered": true,
+        "reference": {
+          "left": {
+            "count": 150,
+            "unsupportedCount": 1,
+            "rmsDeg": 3.504119779552281,
+            "medianDeg": 2.834631545501433,
+            "p90Deg": 5.61112624301407
+          },
+          "right": {
+            "count": 180,
+            "unsupportedCount": 21,
+            "rmsDeg": 7.99523844137917,
+            "medianDeg": 7.009029004892675,
+            "p90Deg": 11.317750787897443
+          }
+        },
+        "paired": {
+          "left": {
+            "count": 0,
+            "unsupportedCount": 0,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          },
+          "right": {
+            "count": 0,
+            "unsupportedCount": 3,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          }
+        }
+      },
+      {
+        "relativePoseMismatchDeg": 4.141707657279783,
+        "time": 375.0,
+        "phase": "validation",
+        "matches": [
+          337,
+          360
+        ],
+        "pairs": 0,
+        "poseRegistered": true,
+        "reference": {
+          "left": {
+            "count": 29,
+            "unsupportedCount": 0,
+            "rmsDeg": 6.253920758701052,
+            "medianDeg": 5.366213619405248,
+            "p90Deg": 9.169074592471686
+          },
+          "right": {
+            "count": 69,
+            "unsupportedCount": 0,
+            "rmsDeg": 6.609452742666589,
+            "medianDeg": 6.396169597204022,
+            "p90Deg": 8.443862024705929
+          }
+        },
+        "paired": {
+          "left": {
+            "count": 0,
+            "unsupportedCount": 0,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          },
+          "right": {
+            "count": 0,
+            "unsupportedCount": 0,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          }
+        }
+      }
+    ]
+  },
+  "bestTrainingCandidate": {
+    "hypothesis": {
+      "name": "absolute_capture__encoded_x_calibration_y_up__XYZ",
+      "radial": "absolute_capture",
+      "center": "encoded_x_calibration_y_up",
+      "rotation_order": "XYZ",
+      "inverse": false
+    },
+    "scores": {
+      "training": {
+        "paired": {
+          "left": {
+            "count": 3,
+            "unsupportedCount": 0,
+            "rmsDeg": 0.6731886792730457,
+            "medianDeg": 0.6889044314987832,
+            "p90Deg": 0.7089530358969395
+          },
+          "right": {
+            "count": 3,
+            "unsupportedCount": 0,
+            "rmsDeg": 0.5232489937361688,
+            "medianDeg": 0.5048317355764236,
+            "p90Deg": 0.591635333374745
+          }
+        },
+        "reference": {
+          "left": {
+            "count": 484,
+            "unsupportedCount": 0,
+            "rmsDeg": 0.20841791616908212,
+            "medianDeg": 0.15483354271390892,
+            "p90Deg": 0.3093854045783689
+          },
+          "right": {
+            "count": 201,
+            "unsupportedCount": 0,
+            "rmsDeg": 0.19806845368686885,
+            "medianDeg": 0.1698116586280171,
+            "p90Deg": 0.30159112576383396
+          }
+        }
+      },
+      "validation": {
+        "paired": {
+          "left": {
+            "count": 2,
+            "unsupportedCount": 0,
+            "rmsDeg": 0.5275221575153807,
+            "medianDeg": 0.5264052945111741,
+            "p90Deg": 0.5538523207869501
+          },
+          "right": {
+            "count": 0,
+            "unsupportedCount": 0,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          }
+        },
+        "reference": {
+          "left": {
+            "count": 317,
+            "unsupportedCount": 0,
+            "rmsDeg": 0.2676356362278612,
+            "medianDeg": 0.2113164840195399,
+            "p90Deg": 0.41286059579911605
+          },
+          "right": {
+            "count": 69,
+            "unsupportedCount": 0,
+            "rmsDeg": 0.4531542525459782,
+            "medianDeg": 0.3088315563561549,
+            "p90Deg": 0.6834662448488918
+          }
+        }
+      }
+    },
+    "frames": [
+      {
+        "relativePoseMismatchDeg": null,
+        "time": 0.0,
+        "phase": "training",
+        "matches": [
+          426,
+          399
+        ],
+        "pairs": 3,
+        "poseRegistered": true,
+        "reference": {
+          "left": {
+            "count": 185,
+            "unsupportedCount": 0,
+            "rmsDeg": 0.2079701834431346,
+            "medianDeg": 0.14618030705871682,
+            "p90Deg": 0.3201231734575592
+          },
+          "right": {
+            "count": 0,
+            "unsupportedCount": 0,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          }
+        },
+        "paired": {
+          "left": {
+            "count": 3,
+            "unsupportedCount": 0,
+            "rmsDeg": 0.6731886792730457,
+            "medianDeg": 0.6889044314987832,
+            "p90Deg": 0.7089530358969395
+          },
+          "right": {
+            "count": 0,
+            "unsupportedCount": 0,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          }
+        }
+      },
+      {
+        "relativePoseMismatchDeg": null,
+        "time": 30.0,
+        "phase": "training",
+        "matches": [
+          163,
+          612
+        ],
+        "pairs": 0,
+        "poseRegistered": true,
+        "reference": {
+          "left": {
+            "count": 148,
+            "unsupportedCount": 0,
+            "rmsDeg": 0.2111135861832684,
+            "medianDeg": 0.16004231356126752,
+            "p90Deg": 0.2760060374057569
+          },
+          "right": {
+            "count": 0,
+            "unsupportedCount": 0,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          }
+        },
+        "paired": {
+          "left": {
+            "count": 0,
+            "unsupportedCount": 0,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          },
+          "right": {
+            "count": 0,
+            "unsupportedCount": 0,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          }
+        }
+      },
+      {
+        "relativePoseMismatchDeg": null,
+        "time": 315.0,
+        "phase": "validation",
+        "matches": [
+          158,
+          674
+        ],
+        "pairs": 2,
+        "poseRegistered": true,
+        "reference": {
+          "left": {
+            "count": 288,
+            "unsupportedCount": 0,
+            "rmsDeg": 0.2780491526655324,
+            "medianDeg": 0.2209887737726008,
+            "p90Deg": 0.42075465280642327
+          },
+          "right": {
+            "count": 0,
+            "unsupportedCount": 0,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          }
+        },
+        "paired": {
+          "left": {
+            "count": 2,
+            "unsupportedCount": 0,
+            "rmsDeg": 0.5275221575153807,
+            "medianDeg": 0.5264052945111741,
+            "p90Deg": 0.5538523207869501
+          },
+          "right": {
+            "count": 0,
+            "unsupportedCount": 0,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          }
+        }
+      },
+      {
+        "relativePoseMismatchDeg": null,
+        "time": 330.0,
+        "phase": "training",
+        "matches": [
+          33,
+          786
+        ],
+        "pairs": 3,
+        "poseRegistered": true,
+        "reference": {
+          "left": {
+            "count": 151,
+            "unsupportedCount": 0,
+            "rmsDeg": 0.20629587052043988,
+            "medianDeg": 0.15970002015999077,
+            "p90Deg": 0.312002054272589
+          },
+          "right": {
+            "count": 201,
+            "unsupportedCount": 0,
+            "rmsDeg": 0.19806845368686885,
+            "medianDeg": 0.1698116586280171,
+            "p90Deg": 0.30159112576383396
+          }
+        },
+        "paired": {
+          "left": {
+            "count": 0,
+            "unsupportedCount": 0,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          },
+          "right": {
+            "count": 3,
+            "unsupportedCount": 0,
+            "rmsDeg": 0.5232489937361688,
+            "medianDeg": 0.5048317355764236,
+            "p90Deg": 0.591635333374745
+          }
+        }
+      },
+      {
+        "relativePoseMismatchDeg": null,
+        "time": 375.0,
+        "phase": "validation",
+        "matches": [
+          337,
+          360
+        ],
+        "pairs": 0,
+        "poseRegistered": true,
+        "reference": {
+          "left": {
+            "count": 29,
+            "unsupportedCount": 0,
+            "rmsDeg": 0.12327106298893778,
+            "medianDeg": 0.10423470697929076,
+            "p90Deg": 0.15920484568055157
+          },
+          "right": {
+            "count": 69,
+            "unsupportedCount": 0,
+            "rmsDeg": 0.4531542525459782,
+            "medianDeg": 0.3088315563561549,
+            "p90Deg": 0.6834662448488918
+          }
+        },
+        "paired": {
+          "left": {
+            "count": 0,
+            "unsupportedCount": 0,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          },
+          "right": {
+            "count": 0,
+            "unsupportedCount": 0,
+            "rmsDeg": null,
+            "medianDeg": null,
+            "p90Deg": null
+          }
+        }
+      }
+    ]
+  },
+  "hypothesisCount": 262,
+  "comparisonOnCommonLandmarks": {
+    "left": {
+      "nominal": {
+        "count": 302,
+        "unsupportedCount": 0,
+        "rmsDeg": 14.883246149998255,
+        "medianDeg": 11.38564476233627,
+        "p90Deg": 23.372857582606244
+      },
+      "normalized": {
+        "count": 302,
+        "unsupportedCount": 0,
+        "rmsDeg": 6.270158031629734,
+        "medianDeg": 5.252039166681225,
+        "p90Deg": 9.392053949025454
+      },
+      "candidate": {
+        "count": 302,
+        "unsupportedCount": 0,
+        "rmsDeg": 0.26904625234374663,
+        "medianDeg": 0.21164471921897798,
+        "p90Deg": 0.41718909345403116
+      },
+      "lensSupport": {
+        "front": 174,
+        "back": 128
+      },
+      "times": [
+        315.0,
+        375.0
+      ]
+    },
+    "right": {
+      "nominal": {
+        "count": 69,
+        "unsupportedCount": 0,
+        "rmsDeg": 7.610882172431063,
+        "medianDeg": 5.964328988600135,
+        "p90Deg": 7.6565538280692484
+      },
+      "normalized": {
+        "count": 69,
+        "unsupportedCount": 0,
+        "rmsDeg": 6.609452742666588,
+        "medianDeg": 6.396169597204022,
+        "p90Deg": 8.443862024705929
+      },
+      "candidate": {
+        "count": 69,
+        "unsupportedCount": 0,
+        "rmsDeg": 0.4531542525459782,
+        "medianDeg": 0.3088315563561549,
+        "p90Deg": 0.6834662448488918
+      },
+      "lensSupport": {
+        "front": 3,
+        "back": 66
+      },
+      "times": [
+        375.0
+      ]
+    }
+  },
+  "topTrainingCandidates": [
+    {
+      "hypothesis": {
+        "name": "absolute_capture__encoded_x_calibration_y_up__XYZ",
+        "radial": "absolute_capture",
+        "center": "encoded_x_calibration_y_up",
+        "rotation_order": "XYZ",
+        "inverse": false
+      },
+      "scores": {
+        "training": {
+          "paired": {
+            "left": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.6731886792730457,
+              "medianDeg": 0.6889044314987832,
+              "p90Deg": 0.7089530358969395
+            },
+            "right": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.5232489937361688,
+              "medianDeg": 0.5048317355764236,
+              "p90Deg": 0.591635333374745
+            }
+          },
+          "reference": {
+            "left": {
+              "count": 484,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.20841791616908212,
+              "medianDeg": 0.15483354271390892,
+              "p90Deg": 0.3093854045783689
+            },
+            "right": {
+              "count": 201,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.19806845368686885,
+              "medianDeg": 0.1698116586280171,
+              "p90Deg": 0.30159112576383396
+            }
+          }
+        },
+        "validation": {
+          "paired": {
+            "left": {
+              "count": 2,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.5275221575153807,
+              "medianDeg": 0.5264052945111741,
+              "p90Deg": 0.5538523207869501
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "reference": {
+            "left": {
+              "count": 317,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2676356362278612,
+              "medianDeg": 0.2113164840195399,
+              "p90Deg": 0.41286059579911605
+            },
+            "right": {
+              "count": 69,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.4531542525459782,
+              "medianDeg": 0.3088315563561549,
+              "p90Deg": 0.6834662448488918
+            }
+          }
+        }
+      },
+      "frames": [
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 0.0,
+          "phase": "training",
+          "matches": [
+            426,
+            399
+          ],
+          "pairs": 3,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 185,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2079701834431346,
+              "medianDeg": 0.14618030705871682,
+              "p90Deg": 0.3201231734575592
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.6731886792730457,
+              "medianDeg": 0.6889044314987832,
+              "p90Deg": 0.7089530358969395
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 30.0,
+          "phase": "training",
+          "matches": [
+            163,
+            612
+          ],
+          "pairs": 0,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 148,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2111135861832684,
+              "medianDeg": 0.16004231356126752,
+              "p90Deg": 0.2760060374057569
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 315.0,
+          "phase": "validation",
+          "matches": [
+            158,
+            674
+          ],
+          "pairs": 2,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 288,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2780491526655324,
+              "medianDeg": 0.2209887737726008,
+              "p90Deg": 0.42075465280642327
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 2,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.5275221575153807,
+              "medianDeg": 0.5264052945111741,
+              "p90Deg": 0.5538523207869501
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 330.0,
+          "phase": "training",
+          "matches": [
+            33,
+            786
+          ],
+          "pairs": 3,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 151,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.20629587052043988,
+              "medianDeg": 0.15970002015999077,
+              "p90Deg": 0.312002054272589
+            },
+            "right": {
+              "count": 201,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.19806845368686885,
+              "medianDeg": 0.1698116586280171,
+              "p90Deg": 0.30159112576383396
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            },
+            "right": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.5232489937361688,
+              "medianDeg": 0.5048317355764236,
+              "p90Deg": 0.591635333374745
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 375.0,
+          "phase": "validation",
+          "matches": [
+            337,
+            360
+          ],
+          "pairs": 0,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 29,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.12327106298893778,
+              "medianDeg": 0.10423470697929076,
+              "p90Deg": 0.15920484568055157
+            },
+            "right": {
+              "count": 69,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.4531542525459782,
+              "medianDeg": 0.3088315563561549,
+              "p90Deg": 0.6834662448488918
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "hypothesis": {
+        "name": "absolute_capture__encoded_x_calibration_y_up__XYZ_inverse",
+        "radial": "absolute_capture",
+        "center": "encoded_x_calibration_y_up",
+        "rotation_order": "XYZ",
+        "inverse": true
+      },
+      "scores": {
+        "training": {
+          "paired": {
+            "left": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.6789602024612568,
+              "medianDeg": 0.6946920063059012,
+              "p90Deg": 0.7147340963542178
+            },
+            "right": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.5284364201250454,
+              "medianDeg": 0.5091516327947443,
+              "p90Deg": 0.5970991787773067
+            }
+          },
+          "reference": {
+            "left": {
+              "count": 484,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2095422123796702,
+              "medianDeg": 0.15592468432405496,
+              "p90Deg": 0.3115295396490418
+            },
+            "right": {
+              "count": 201,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.1988716068418996,
+              "medianDeg": 0.16981165862802605,
+              "p90Deg": 0.30666305682568024
+            }
+          }
+        },
+        "validation": {
+          "paired": {
+            "left": {
+              "count": 2,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.5332055127501704,
+              "medianDeg": 0.5321010437525023,
+              "p90Deg": 0.559542303952949
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "reference": {
+            "left": {
+              "count": 317,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2706258103705991,
+              "medianDeg": 0.21411036907365086,
+              "p90Deg": 0.418230890935079
+            },
+            "right": {
+              "count": 69,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.4544120800147978,
+              "medianDeg": 0.30999827676436653,
+              "p90Deg": 0.68548780868398
+            }
+          }
+        }
+      },
+      "frames": [
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 0.0,
+          "phase": "training",
+          "matches": [
+            426,
+            399
+          ],
+          "pairs": 3,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 185,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.20974103694765317,
+              "medianDeg": 0.14851134461157842,
+              "p90Deg": 0.3227944848723824
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.6789602024612568,
+              "medianDeg": 0.6946920063059012,
+              "p90Deg": 0.7147340963542178
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 30.0,
+          "phase": "training",
+          "matches": [
+            163,
+            612
+          ],
+          "pairs": 0,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 148,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.212558346070112,
+              "medianDeg": 0.16114694457825773,
+              "p90Deg": 0.2780820718821783
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 315.0,
+          "phase": "validation",
+          "matches": [
+            158,
+            674
+          ],
+          "pairs": 2,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 288,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2812218621289415,
+              "medianDeg": 0.22363481640144578,
+              "p90Deg": 0.42616419132696043
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 2,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.5332055127501704,
+              "medianDeg": 0.5321010437525023,
+              "p90Deg": 0.559542303952949
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 330.0,
+          "phase": "training",
+          "matches": [
+            33,
+            786
+          ],
+          "pairs": 3,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 151,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.20629587052043857,
+              "medianDeg": 0.1597000201600079,
+              "p90Deg": 0.31200205427258887
+            },
+            "right": {
+              "count": 201,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.1988716068418996,
+              "medianDeg": 0.16981165862802605,
+              "p90Deg": 0.30666305682568024
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            },
+            "right": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.5284364201250454,
+              "medianDeg": 0.5091516327947443,
+              "p90Deg": 0.5970991787773067
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 375.0,
+          "phase": "validation",
+          "matches": [
+            337,
+            360
+          ],
+          "pairs": 0,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 29,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.12315654122828182,
+              "medianDeg": 0.10544073457651294,
+              "p90Deg": 0.15805985168424455
+            },
+            "right": {
+              "count": 69,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.4544120800147978,
+              "medianDeg": 0.30999827676436653,
+              "p90Deg": 0.68548780868398
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "hypothesis": {
+        "name": "absolute_capture__encoded_x_calibration_y_up__nominal",
+        "radial": "absolute_capture",
+        "center": "encoded_x_calibration_y_up",
+        "rotation_order": "nominal",
+        "inverse": false
+      },
+      "scores": {
+        "training": {
+          "paired": {
+            "left": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.7203940112937525,
+              "medianDeg": 0.7236006588230955,
+              "p90Deg": 0.7737727417765927
+            },
+            "right": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.6467019724005557,
+              "medianDeg": 0.6511225431590889,
+              "p90Deg": 0.6968207289618743
+            }
+          },
+          "reference": {
+            "left": {
+              "count": 484,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2159378508292477,
+              "medianDeg": 0.1579969853028117,
+              "p90Deg": 0.3217933027146157
+            },
+            "right": {
+              "count": 201,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.21536006766839563,
+              "medianDeg": 0.1700773395619281,
+              "p90Deg": 0.34113663191466514
+            }
+          }
+        },
+        "validation": {
+          "paired": {
+            "left": {
+              "count": 2,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.5370645519811605,
+              "medianDeg": 0.5362066133102683,
+              "p90Deg": 0.5604823735602896
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "reference": {
+            "left": {
+              "count": 317,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.34991177054480216,
+              "medianDeg": 0.32009367986864345,
+              "p90Deg": 0.5214883617899552
+            },
+            "right": {
+              "count": 69,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.5271510246302695,
+              "medianDeg": 0.3879076741354279,
+              "p90Deg": 0.7808691940737413
+            }
+          }
+        }
+      },
+      "frames": [
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 0.0,
+          "phase": "training",
+          "matches": [
+            426,
+            399
+          ],
+          "pairs": 3,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 185,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.23181561636719672,
+              "medianDeg": 0.15284893894160004,
+              "p90Deg": 0.37701880406062194
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.7203940112937525,
+              "medianDeg": 0.7236006588230955,
+              "p90Deg": 0.7737727417765927
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 30.0,
+          "phase": "training",
+          "matches": [
+            163,
+            612
+          ],
+          "pairs": 0,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 148,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2046855945947024,
+              "medianDeg": 0.1598040364318668,
+              "p90Deg": 0.28863308614250255
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 315.0,
+          "phase": "validation",
+          "matches": [
+            158,
+            674
+          ],
+          "pairs": 2,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 288,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.3558449262239801,
+              "medianDeg": 0.3359467690580424,
+              "p90Deg": 0.5327888676898407
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 2,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.5370645519811605,
+              "medianDeg": 0.5362066133102683,
+              "p90Deg": 0.5604823735602896
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 330.0,
+          "phase": "training",
+          "matches": [
+            33,
+            786
+          ],
+          "pairs": 3,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 151,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.20629587052043152,
+              "medianDeg": 0.15970002015999438,
+              "p90Deg": 0.31200205427257216
+            },
+            "right": {
+              "count": 201,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.21536006766839563,
+              "medianDeg": 0.1700773395619281,
+              "p90Deg": 0.34113663191466514
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            },
+            "right": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.6467019724005557,
+              "medianDeg": 0.6511225431590889,
+              "p90Deg": 0.6968207289618743
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 375.0,
+          "phase": "validation",
+          "matches": [
+            337,
+            360
+          ],
+          "pairs": 0,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 29,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.28434730063568947,
+              "medianDeg": 0.2845873839951164,
+              "p90Deg": 0.35105500487157176
+            },
+            "right": {
+              "count": 69,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.5271510246302695,
+              "medianDeg": 0.3879076741354279,
+              "p90Deg": 0.7808691940737413
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "hypothesis": {
+        "name": "absolute_capture__encoded_x_calibration_y_up__XZY",
+        "radial": "absolute_capture",
+        "center": "encoded_x_calibration_y_up",
+        "rotation_order": "XZY",
+        "inverse": false
+      },
+      "scores": {
+        "training": {
+          "paired": {
+            "left": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.8355494560407649,
+              "medianDeg": 0.8276409011227752,
+              "p90Deg": 0.8926625478505578
+            },
+            "right": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.7591653838102278,
+              "medianDeg": 0.7531986220014122,
+              "p90Deg": 0.7721625796237204
+            }
+          },
+          "reference": {
+            "left": {
+              "count": 484,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2411295612799042,
+              "medianDeg": 0.1816338664533001,
+              "p90Deg": 0.3690747914205727
+            },
+            "right": {
+              "count": 201,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2366668938637218,
+              "medianDeg": 0.17304980421134356,
+              "p90Deg": 0.4113317080314095
+            }
+          }
+        },
+        "validation": {
+          "paired": {
+            "left": {
+              "count": 2,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.6605159109348994,
+              "medianDeg": 0.660233555581371,
+              "p90Deg": 0.6756824790657429
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "reference": {
+            "left": {
+              "count": 317,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.4419621207792484,
+              "medianDeg": 0.40198633794608507,
+              "p90Deg": 0.6530519501554942
+            },
+            "right": {
+              "count": 69,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.5089871206291025,
+              "medianDeg": 0.37721877054046365,
+              "p90Deg": 0.7623997891225097
+            }
+          }
+        }
+      },
+      "frames": [
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 0.0,
+          "phase": "training",
+          "matches": [
+            426,
+            399
+          ],
+          "pairs": 3,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 185,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2835215719926977,
+              "medianDeg": 0.24197023405917928,
+              "p90Deg": 0.38696191202180624
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.8355494560407649,
+              "medianDeg": 0.8276409011227752,
+              "p90Deg": 0.8926625478505578
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 30.0,
+          "phase": "training",
+          "matches": [
+            163,
+            612
+          ],
+          "pairs": 0,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 148,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.21504324157904642,
+              "medianDeg": 0.1532887667521057,
+              "p90Deg": 0.32030395049019184
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 315.0,
+          "phase": "validation",
+          "matches": [
+            158,
+            674
+          ],
+          "pairs": 2,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 288,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.45022367094040566,
+              "medianDeg": 0.45813361951589093,
+              "p90Deg": 0.6599826453999609
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 2,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.6605159109348994,
+              "medianDeg": 0.660233555581371,
+              "p90Deg": 0.6756824790657429
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 330.0,
+          "phase": "training",
+          "matches": [
+            33,
+            786
+          ],
+          "pairs": 3,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 151,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2062958705204288,
+              "medianDeg": 0.15970002015998291,
+              "p90Deg": 0.31200205427256694
+            },
+            "right": {
+              "count": 201,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2366668938637218,
+              "medianDeg": 0.17304980421134356,
+              "p90Deg": 0.4113317080314095
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            },
+            "right": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.7591653838102278,
+              "medianDeg": 0.7531986220014122,
+              "p90Deg": 0.7721625796237204
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 375.0,
+          "phase": "validation",
+          "matches": [
+            337,
+            360
+          ],
+          "pairs": 0,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 29,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.34947170575392994,
+              "medianDeg": 0.34316057486953283,
+              "p90Deg": 0.4163824762259451
+            },
+            "right": {
+              "count": 69,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.5089871206291025,
+              "medianDeg": 0.37721877054046365,
+              "p90Deg": 0.7623997891225097
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "hypothesis": {
+        "name": "absolute_capture__encoded_x_calibration_y_up__ZXY",
+        "radial": "absolute_capture",
+        "center": "encoded_x_calibration_y_up",
+        "rotation_order": "ZXY",
+        "inverse": false
+      },
+      "scores": {
+        "training": {
+          "paired": {
+            "left": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.8361869348039982,
+              "medianDeg": 0.8283014571607963,
+              "p90Deg": 0.8932924942820115
+            },
+            "right": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.7596480617355473,
+              "medianDeg": 0.7536408431405675,
+              "p90Deg": 0.7725434580182059
+            }
+          },
+          "reference": {
+            "left": {
+              "count": 484,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.24121820741821867,
+              "medianDeg": 0.18169164584065772,
+              "p90Deg": 0.369270304852819
+            },
+            "right": {
+              "count": 201,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2367807491517366,
+              "medianDeg": 0.17304980421132282,
+              "p90Deg": 0.4117043685517742
+            }
+          }
+        },
+        "validation": {
+          "paired": {
+            "left": {
+              "count": 2,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.6611379925738472,
+              "medianDeg": 0.6608552616248939,
+              "p90Deg": 0.6763217344177596
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "reference": {
+            "left": {
+              "count": 317,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.44219105108575424,
+              "medianDeg": 0.4018425404200184,
+              "p90Deg": 0.6534602280900257
+            },
+            "right": {
+              "count": 69,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.5091826912506707,
+              "medianDeg": 0.3774619169800309,
+              "p90Deg": 0.7626157007582336
+            }
+          }
+        }
+      },
+      "frames": [
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 0.0,
+          "phase": "training",
+          "matches": [
+            426,
+            399
+          ],
+          "pairs": 3,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 185,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.28363497198541915,
+              "medianDeg": 0.24235969327123041,
+              "p90Deg": 0.3871917201056425
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.8361869348039982,
+              "medianDeg": 0.8283014571607963,
+              "p90Deg": 0.8932924942820115
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 30.0,
+          "phase": "training",
+          "matches": [
+            163,
+            612
+          ],
+          "pairs": 0,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 148,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.21518139418480198,
+              "medianDeg": 0.1533711188137483,
+              "p90Deg": 0.32051635246181726
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 315.0,
+          "phase": "validation",
+          "matches": [
+            158,
+            674
+          ],
+          "pairs": 2,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 288,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.4504864812017945,
+              "medianDeg": 0.45852578211918155,
+              "p90Deg": 0.66037821103559
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 2,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.6611379925738472,
+              "medianDeg": 0.6608552616248939,
+              "p90Deg": 0.6763217344177596
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 330.0,
+          "phase": "training",
+          "matches": [
+            33,
+            786
+          ],
+          "pairs": 3,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 151,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.20629587052043574,
+              "medianDeg": 0.15970002016000104,
+              "p90Deg": 0.312002054272579
+            },
+            "right": {
+              "count": 201,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2367807491517366,
+              "medianDeg": 0.17304980421132282,
+              "p90Deg": 0.4117043685517742
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            },
+            "right": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.7596480617355473,
+              "medianDeg": 0.7536408431405675,
+              "p90Deg": 0.7725434580182059
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 375.0,
+          "phase": "validation",
+          "matches": [
+            337,
+            360
+          ],
+          "pairs": 0,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 29,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.3492737957532797,
+              "medianDeg": 0.34307440376884907,
+              "p90Deg": 0.4161144685232422
+            },
+            "right": {
+              "count": 69,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.5091826912506707,
+              "medianDeg": 0.3774619169800309,
+              "p90Deg": 0.7626157007582336
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "hypothesis": {
+        "name": "absolute_capture__encoded_x_calibration_y_up__ZXY_inverse",
+        "radial": "absolute_capture",
+        "center": "encoded_x_calibration_y_up",
+        "rotation_order": "ZXY",
+        "inverse": true
+      },
+      "scores": {
+        "training": {
+          "paired": {
+            "left": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.8408394088638477,
+              "medianDeg": 0.833121054547797,
+              "p90Deg": 0.8978898629762293
+            },
+            "right": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.7631768988813539,
+              "medianDeg": 0.7568800059183715,
+              "p90Deg": 0.7753291244889792
+            }
+          },
+          "reference": {
+            "left": {
+              "count": 484,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.24187312822426435,
+              "medianDeg": 0.18260926155316284,
+              "p90Deg": 0.3706647205255628
+            },
+            "right": {
+              "count": 201,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.23761728639386684,
+              "medianDeg": 0.1730498042113323,
+              "p90Deg": 0.41443210969528566
+            }
+          }
+        },
+        "validation": {
+          "paired": {
+            "left": {
+              "count": 2,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.6656812825601047,
+              "medianDeg": 0.6653958647566625,
+              "p90Deg": 0.680988952776152
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "reference": {
+            "left": {
+              "count": 317,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.4438734452004894,
+              "medianDeg": 0.40079732465496243,
+              "p90Deg": 0.6564507593991136
+            },
+            "right": {
+              "count": 69,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.5106098143789246,
+              "medianDeg": 0.3792335960831355,
+              "p90Deg": 0.7641894820979787
+            }
+          }
+        }
+      },
+      "frames": [
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 0.0,
+          "phase": "training",
+          "matches": [
+            426,
+            399
+          ],
+          "pairs": 3,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 185,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2844742510206875,
+              "medianDeg": 0.24463864302670196,
+              "p90Deg": 0.3888720655877655
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.8408394088638477,
+              "medianDeg": 0.833121054547797,
+              "p90Deg": 0.8978898629762293
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 30.0,
+          "phase": "training",
+          "matches": [
+            163,
+            612
+          ],
+          "pairs": 0,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 148,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.21619828696431515,
+              "medianDeg": 0.15399814400524453,
+              "p90Deg": 0.3219159087262501
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 315.0,
+          "phase": "validation",
+          "matches": [
+            158,
+            674
+          ],
+          "pairs": 2,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 288,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.45241566308723763,
+              "medianDeg": 0.46140791408005427,
+              "p90Deg": 0.6632784788535878
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 2,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.6656812825601047,
+              "medianDeg": 0.6653958647566625,
+              "p90Deg": 0.680988952776152
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 330.0,
+          "phase": "training",
+          "matches": [
+            33,
+            786
+          ],
+          "pairs": 3,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 151,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2062958705204333,
+              "medianDeg": 0.15970002015999604,
+              "p90Deg": 0.31200205427257766
+            },
+            "right": {
+              "count": 201,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.23761728639386684,
+              "medianDeg": 0.1730498042113323,
+              "p90Deg": 0.41443210969528566
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            },
+            "right": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.7631768988813539,
+              "medianDeg": 0.7568800059183715,
+              "p90Deg": 0.7753291244889792
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 375.0,
+          "phase": "validation",
+          "matches": [
+            337,
+            360
+          ],
+          "pairs": 0,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 29,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.34783428137779776,
+              "medianDeg": 0.3424511621819344,
+              "p90Deg": 0.41416227493097796
+            },
+            "right": {
+              "count": 69,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.5106098143789246,
+              "medianDeg": 0.3792335960831355,
+              "p90Deg": 0.7641894820979787
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "hypothesis": {
+        "name": "absolute_capture__encoded_x_calibration_y_up__XZY_inverse",
+        "radial": "absolute_capture",
+        "center": "encoded_x_calibration_y_up",
+        "rotation_order": "XZY",
+        "inverse": true
+      },
+      "scores": {
+        "training": {
+          "paired": {
+            "left": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.8414791209723678,
+              "medianDeg": 0.8337835687911632,
+              "p90Deg": 0.8985219806724825
+            },
+            "right": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.7636629485764441,
+              "medianDeg": 0.7573269878400669,
+              "p90Deg": 0.7757129612151784
+            }
+          },
+          "reference": {
+            "left": {
+              "count": 484,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.24196426687369277,
+              "medianDeg": 0.18261952513800644,
+              "p90Deg": 0.3708280194424379
+            },
+            "right": {
+              "count": 201,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.23773307325412857,
+              "medianDeg": 0.1730498042113194,
+              "p90Deg": 0.4148082549405949
+            }
+          }
+        },
+        "validation": {
+          "paired": {
+            "left": {
+              "count": 2,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.6663064131342938,
+              "medianDeg": 0.6660206332856207,
+              "p90Deg": 0.6816309318700114
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "reference": {
+            "left": {
+              "count": 317,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.44410635665670684,
+              "medianDeg": 0.40065419022056353,
+              "p90Deg": 0.6568634300586559
+            },
+            "right": {
+              "count": 69,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.5108060169533586,
+              "medianDeg": 0.3794768113984089,
+              "p90Deg": 0.7644056051666692
+            }
+          }
+        }
+      },
+      "frames": [
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 0.0,
+          "phase": "training",
+          "matches": [
+            426,
+            399
+          ],
+          "pairs": 3,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 185,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.28459124344631814,
+              "medianDeg": 0.24443571081899543,
+              "p90Deg": 0.3891035435985107
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.8414791209723678,
+              "medianDeg": 0.8337835687911632,
+              "p90Deg": 0.8985219806724825
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 30.0,
+          "phase": "training",
+          "matches": [
+            163,
+            612
+          ],
+          "pairs": 0,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 148,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.21633928358288995,
+              "medianDeg": 0.15408789996964384,
+              "p90Deg": 0.3220084418567615
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 315.0,
+          "phase": "validation",
+          "matches": [
+            158,
+            674
+          ],
+          "pairs": 2,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 288,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.45268244168734495,
+              "medianDeg": 0.46180692885951713,
+              "p90Deg": 0.6636790817042725
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 2,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.6663064131342938,
+              "medianDeg": 0.6660206332856207,
+              "p90Deg": 0.6816309318700114
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 330.0,
+          "phase": "training",
+          "matches": [
+            33,
+            786
+          ],
+          "pairs": 3,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 151,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.20629587052043422,
+              "medianDeg": 0.15970002016001306,
+              "p90Deg": 0.31200205427258204
+            },
+            "right": {
+              "count": 201,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.23773307325412857,
+              "medianDeg": 0.1730498042113194,
+              "p90Deg": 0.4148082549405949
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            },
+            "right": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.7636629485764441,
+              "medianDeg": 0.7573269878400669,
+              "p90Deg": 0.7757129612151784
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 375.0,
+          "phase": "validation",
+          "matches": [
+            337,
+            360
+          ],
+          "pairs": 0,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 29,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.34763701698639077,
+              "medianDeg": 0.3423662421700502,
+              "p90Deg": 0.41389436589568257
+            },
+            "right": {
+              "count": 69,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.5108060169533586,
+              "medianDeg": 0.3794768113984089,
+              "p90Deg": 0.7644056051666692
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "hypothesis": {
+        "name": "absolute_capture__encoded_x_calibration_y_up__YXZ",
+        "radial": "absolute_capture",
+        "center": "encoded_x_calibration_y_up",
+        "rotation_order": "YXZ",
+        "inverse": false
+      },
+      "scores": {
+        "training": {
+          "paired": {
+            "left": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.6779568379230284,
+              "medianDeg": 0.6934690091212732,
+              "p90Deg": 0.7189196169486621
+            },
+            "right": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.6198433395742511,
+              "medianDeg": 0.6332671733157691,
+              "p90Deg": 0.715050791911522
+            }
+          },
+          "reference": {
+            "left": {
+              "count": 484,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2354559219255062,
+              "medianDeg": 0.1697798195733565,
+              "p90Deg": 0.3527211260886719
+            },
+            "right": {
+              "count": 201,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2518095868305778,
+              "medianDeg": 0.1700773395619078,
+              "p90Deg": 0.4710616500277339
+            }
+          }
+        },
+        "validation": {
+          "paired": {
+            "left": {
+              "count": 2,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.5123995928124081,
+              "medianDeg": 0.5111381064411938,
+              "p90Deg": 0.5398844882855359
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "reference": {
+            "left": {
+              "count": 317,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.29097810500564486,
+              "medianDeg": 0.21489716925856178,
+              "p90Deg": 0.4707670876313342
+            },
+            "right": {
+              "count": 69,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.5742945113243895,
+              "medianDeg": 0.39804656414306183,
+              "p90Deg": 0.8353059993996882
+            }
+          }
+        }
+      },
+      "frames": [
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 0.0,
+          "phase": "training",
+          "matches": [
+            426,
+            399
+          ],
+          "pairs": 3,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 185,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2569704923827677,
+              "medianDeg": 0.1646192925170666,
+              "p90Deg": 0.4099988542296585
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.6779568379230284,
+              "medianDeg": 0.6934690091212732,
+              "p90Deg": 0.7189196169486621
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 30.0,
+          "phase": "training",
+          "matches": [
+            163,
+            612
+          ],
+          "pairs": 0,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 148,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.23524280913788476,
+              "medianDeg": 0.19057842546973208,
+              "p90Deg": 0.3432627394767247
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 315.0,
+          "phase": "validation",
+          "matches": [
+            158,
+            674
+          ],
+          "pairs": 2,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 288,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.29627073510557883,
+              "medianDeg": 0.2128615005918051,
+              "p90Deg": 0.47989475234298634
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 2,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.5123995928124081,
+              "medianDeg": 0.5111381064411938,
+              "p90Deg": 0.5398844882855359
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 330.0,
+          "phase": "training",
+          "matches": [
+            33,
+            786
+          ],
+          "pairs": 3,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 151,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2062958705204333,
+              "medianDeg": 0.15970002015999735,
+              "p90Deg": 0.3120020542725741
+            },
+            "right": {
+              "count": 201,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2518095868305778,
+              "medianDeg": 0.1700773395619078,
+              "p90Deg": 0.4710616500277339
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            },
+            "right": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.6198433395742511,
+              "medianDeg": 0.6332671733157691,
+              "p90Deg": 0.715050791911522
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 375.0,
+          "phase": "validation",
+          "matches": [
+            337,
+            360
+          ],
+          "pairs": 0,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 29,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.23195193427758679,
+              "medianDeg": 0.22854372970036269,
+              "p90Deg": 0.3176183289309629
+            },
+            "right": {
+              "count": 69,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.5742945113243895,
+              "medianDeg": 0.39804656414306183,
+              "p90Deg": 0.8353059993996882
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "hypothesis": {
+        "name": "absolute_capture__encoded_x_calibration_y_up__YZX",
+        "radial": "absolute_capture",
+        "center": "encoded_x_calibration_y_up",
+        "rotation_order": "YZX",
+        "inverse": false
+      },
+      "scores": {
+        "training": {
+          "paired": {
+            "left": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.6787481106587604,
+              "medianDeg": 0.6942635155888479,
+              "p90Deg": 0.7197127073424616
+            },
+            "right": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.6205380857790813,
+              "medianDeg": 0.6340589861605846,
+              "p90Deg": 0.715686939681386
+            }
+          },
+          "reference": {
+            "left": {
+              "count": 484,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2356065573192205,
+              "medianDeg": 0.16991384105892227,
+              "p90Deg": 0.3530377328015739
+            },
+            "right": {
+              "count": 201,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2519692506188741,
+              "medianDeg": 0.17007733956191445,
+              "p90Deg": 0.4714906876249667
+            }
+          }
+        },
+        "validation": {
+          "paired": {
+            "left": {
+              "count": 2,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.5131785141040631,
+              "medianDeg": 0.5119189144313441,
+              "p90Deg": 0.5406656694953961
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "reference": {
+            "left": {
+              "count": 317,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.29129219297310555,
+              "medianDeg": 0.21531667665442725,
+              "p90Deg": 0.4714940612524455
+            },
+            "right": {
+              "count": 69,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.5744470307053947,
+              "medianDeg": 0.3983837473122714,
+              "p90Deg": 0.835481594555805
+            }
+          }
+        }
+      },
+      "frames": [
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 0.0,
+          "phase": "training",
+          "matches": [
+            426,
+            399
+          ],
+          "pairs": 3,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 185,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2571721464598822,
+              "medianDeg": 0.16461383425519466,
+              "p90Deg": 0.41036831234932364
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.6787481106587604,
+              "medianDeg": 0.6942635155888479,
+              "p90Deg": 0.7197127073424616
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 30.0,
+          "phase": "training",
+          "matches": [
+            163,
+            612
+          ],
+          "pairs": 0,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 148,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2354604735834632,
+              "medianDeg": 0.19076059819043853,
+              "p90Deg": 0.3436557401089441
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 315.0,
+          "phase": "validation",
+          "matches": [
+            158,
+            674
+          ],
+          "pairs": 2,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 288,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2966251121671799,
+              "medianDeg": 0.21316070286338656,
+              "p90Deg": 0.48053960656383204
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 2,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.5131785141040631,
+              "medianDeg": 0.5119189144313441,
+              "p90Deg": 0.5406656694953961
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 330.0,
+          "phase": "training",
+          "matches": [
+            33,
+            786
+          ],
+          "pairs": 3,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 151,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.20629587052043885,
+              "medianDeg": 0.15970002016000667,
+              "p90Deg": 0.3120020542725907
+            },
+            "right": {
+              "count": 201,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2519692506188741,
+              "medianDeg": 0.17007733956191445,
+              "p90Deg": 0.4714906876249667
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            },
+            "right": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.6205380857790813,
+              "medianDeg": 0.6340589861605846,
+              "p90Deg": 0.715686939681386
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 375.0,
+          "phase": "validation",
+          "matches": [
+            337,
+            360
+          ],
+          "pairs": 0,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 29,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2317632747650922,
+              "medianDeg": 0.22829285191471504,
+              "p90Deg": 0.3174611460446113
+            },
+            "right": {
+              "count": 69,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.5744470307053947,
+              "medianDeg": 0.3983837473122714,
+              "p90Deg": 0.835481594555805
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "hypothesis": {
+        "name": "absolute_capture__encoded_x_calibration_y_up__YZX_inverse",
+        "radial": "absolute_capture",
+        "center": "encoded_x_calibration_y_up",
+        "rotation_order": "YZX",
+        "inverse": true
+      },
+      "scores": {
+        "training": {
+          "paired": {
+            "left": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.6845132165801668,
+              "medianDeg": 0.7000519578717883,
+              "p90Deg": 0.7254909044608652
+            },
+            "right": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.6256025953110825,
+              "medianDeg": 0.6398279037287661,
+              "p90Deg": 0.720322037056404
+            }
+          },
+          "reference": {
+            "left": {
+              "count": 484,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.23671140402198984,
+              "medianDeg": 0.1703348547298895,
+              "p90Deg": 0.35500175952145596
+            },
+            "right": {
+              "count": 201,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2531375964482423,
+              "medianDeg": 0.17007733956194715,
+              "p90Deg": 0.47462466951956045
+            }
+          }
+        },
+        "validation": {
+          "paired": {
+            "left": {
+              "count": 2,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.5188548237637403,
+              "medianDeg": 0.5176088096616267,
+              "p90Deg": 0.546358190773026
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "reference": {
+            "left": {
+              "count": 317,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2935976726571202,
+              "medianDeg": 0.21679922028172102,
+              "p90Deg": 0.47679430565194136
+            },
+            "right": {
+              "count": 69,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.575561080692012,
+              "medianDeg": 0.40084173769672077,
+              "p90Deg": 0.8367623423598681
+            }
+          }
+        }
+      },
+      "frames": [
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 0.0,
+          "phase": "training",
+          "matches": [
+            426,
+            399
+          ],
+          "pairs": 3,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 185,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.25865245519075347,
+              "medianDeg": 0.1645995237364781,
+              "p90Deg": 0.41306309675013714
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.6845132165801668,
+              "medianDeg": 0.7000519578717883,
+              "p90Deg": 0.7254909044608652
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 30.0,
+          "phase": "training",
+          "matches": [
+            163,
+            612
+          ],
+          "pairs": 0,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 148,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2370521343967877,
+              "medianDeg": 0.19208848501920806,
+              "p90Deg": 0.3465209807843644
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 315.0,
+          "phase": "validation",
+          "matches": [
+            158,
+            674
+          ],
+          "pairs": 2,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 288,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2992231088605485,
+              "medianDeg": 0.21464614070746835,
+              "p90Deg": 0.4852469142307018
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 2,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.5188548237637403,
+              "medianDeg": 0.5176088096616267,
+              "p90Deg": 0.546358190773026
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 330.0,
+          "phase": "training",
+          "matches": [
+            33,
+            786
+          ],
+          "pairs": 3,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 151,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.20629587052043233,
+              "medianDeg": 0.15970002015998402,
+              "p90Deg": 0.312002054272588
+            },
+            "right": {
+              "count": 201,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2531375964482423,
+              "medianDeg": 0.17007733956194715,
+              "p90Deg": 0.47462466951956045
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            },
+            "right": {
+              "count": 3,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.6256025953110825,
+              "medianDeg": 0.6398279037287661,
+              "p90Deg": 0.720322037056404
+            }
+          }
+        },
+        {
+          "relativePoseMismatchDeg": null,
+          "time": 375.0,
+          "phase": "validation",
+          "matches": [
+            337,
+            360
+          ],
+          "pairs": 0,
+          "poseRegistered": true,
+          "reference": {
+            "left": {
+              "count": 29,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.2303927731887397,
+              "medianDeg": 0.22646575084219073,
+              "p90Deg": 0.31624546031219875
+            },
+            "right": {
+              "count": 69,
+              "unsupportedCount": 0,
+              "rmsDeg": 0.575561080692012,
+              "medianDeg": 0.40084173769672077,
+              "p90Deg": 0.8367623423598681
+            }
+          },
+          "paired": {
+            "left": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            },
+            "right": {
+              "count": 0,
+              "unsupportedCount": 0,
+              "rmsDeg": null,
+              "medianDeg": null,
+              "p90Deg": null
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

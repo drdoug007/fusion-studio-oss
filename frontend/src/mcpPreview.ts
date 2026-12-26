@@ -5,7 +5,7 @@ export type McpPreviewImage = {
   sourceTimeSec: number;
   data: string;
 };
-export type McpPreviewCapture = { images: McpPreviewImage[] };
+export type McpPreviewCapture = { images: McpPreviewImage[]; adaptiveSeamPreview?: boolean };
 
 // Fixed limits match McpPreview.java; the AI cannot request larger captures.
 export function boundedPreviewSize(width: number, height: number): [number, number] {

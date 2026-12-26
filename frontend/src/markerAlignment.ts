@@ -1,7 +1,8 @@
-import { inverseRadial, usableProfile, type LensProfile } from './lensCalibration.ts';
+import { inverseRadial, radialValue, usableProfile, usableAbsoluteProfile, absoluteBackMatrix, type LensProfile } from './lensCalibration.ts';
 export type MarkerUv = readonly [number, number];
 export interface AlignmentPair { front: MarkerUv; back: MarkerUv }
 export interface MarkerGeometry {
+    lensMode?: number;
     lensFovDeg: number;
     backYawDeg: number;
     backPitchDeg: number;
@@ -43,6 +44,22 @@ export function markerRmsDeg(pairs: readonly AlignmentPair[], cal: MarkerGeometr
  * Y*X*Z back rotation. Shared gyro rotation cancels from angular pair error.
  * This measures picked points only; image projection remains on the GPU. */
 export function markerRay(uv: MarkerUv, back: boolean, cal: MarkerGeometry, aspect: number, profile: LensProfile | null = null): Vec3 {
+    const absolute = cal.lensMode === 2;
+    if (absolute && !usableAbsoluteProfile(profile, cal.lensFovDeg)) throw new Error('Absolute metadata geometry unavailable at this FOV.');
+    if (absolute && usableAbsoluteProfile(profile, cal.lensFovDeg)) {
+        const lens = back ? profile.back : profile.front;
+        const radiusScale = (back ? cal.backRadius : cal.frontRadius) / 0.453;
+        const x = (uv[0] - (back ? cal.backCenterX : cal.frontCenterX)) * profile.geometry.CAPW[0] / radiusScale;
+        const y = ((uv[1] - (back ? cal.backCenterY : cal.frontCenterY)) * profile.geometry.CAPH[0] - lens.centerY) / radiusScale;
+        const r = Math.hypot(x, y), halfFov = cal.lensFovDeg * RAD / 2;
+        const alpha = inverseRadial(r / radialValue(halfFov, lens.polynomial), halfFov, lens);
+        const scale = r > 0 ? Math.sin(alpha) / r : 0;
+        let local: Vec3 = [x * scale, y * scale, Math.cos(alpha)];
+        if (!back) return local;
+        const m = absoluteBackMatrix(profile);
+        local = [0, 1, 2].map(i => m[i] * local[0] + m[3 + i] * local[1] + m[6 + i] * local[2]) as Vec3;
+        return undoBackCorrection(local, cal, false);
+    }
     const x = uv[0] - (back ? cal.backCenterX : cal.frontCenterX);
     const y = (uv[1] - (back ? cal.backCenterY : cal.frontCenterY)) / aspect;
     const r = Math.hypot(x, y);
@@ -53,7 +70,11 @@ export function markerRay(uv: MarkerUv, back: boolean, cal: MarkerGeometry, aspe
     const scale = r > 0 ? Math.sin(alpha) / r : 0;
     const local: Vec3 = [x * scale, y * scale, Math.cos(alpha)];
     if (!back) return local;
-    const yaw = (180 + cal.backYawDeg) * RAD;
+    return undoBackCorrection(local, cal, true);
+}
+
+function undoBackCorrection(local: Vec3, cal: MarkerGeometry, nominal: boolean): Vec3 {
+    const yaw = ((nominal ? 180 : 0) + cal.backYawDeg) * RAD;
     const pitch = cal.backPitchDeg * RAD;
     const roll = cal.backRollDeg * RAD;
     const xx = Math.cos(yaw) * local[0] + Math.sin(yaw) * local[2];
@@ -84,6 +105,7 @@ function solve(matrix: number[][], rhs: number[]): number[] | null {
 /** Bounded damped least squares on unit-ray residuals. Accept only if the actual
  * angular RMS decreases; no AI request, color change, or feather compensation. */
 export function fitMarkerPairs(pairs: readonly AlignmentPair[], current: MarkerGeometry, aspect: number, fitFov = false, profile: LensProfile | null = null): MarkerFitResult {
+    if (current.lensMode === 2 && fitFov) throw new Error('Absolute metadata uses fixed polynomial scale; FOV controls only the image cutoff.');
     if (profile && !usableProfile(profile, current.lensFovDeg)) throw new Error('Metadata radial mode is unavailable at this FOV.');
     if (pairs.length < 2) throw new Error('Pick at least two complete pairs on separated stationary features.');
     if (fitFov && pairs.length < 4) throw new Error('FOV fitting needs at least four pairs spread across both seams.');

@@ -1,28 +1,33 @@
+import type { McpLensModelState } from '../mcpLensModel';
 import { copyText } from '../clipboard';
 import type { McpPreviewCapture } from '../mcpPreview';
 import { useEffect, useRef, useState } from 'react';
 import { sidecarFetch } from '../sidecarApi';
+import type { PreviewPatch, PreviewState } from '../previewControl';
 
 type Patch = Record<string, number>;
 type Props = {
   baseUrl: string;
   clip: string;
   calibration: object;
+  lensModel: McpLensModelState;
   busy: boolean;
   apply: (patch: Patch) => boolean;
   capture: () => McpPreviewCapture;
+  preview: () => PreviewState | null;
+  controlPreview: (patch: PreviewPatch) => Promise<boolean>;
 };
 
 /** Mounted per selected clip: capabilities are revoked when its scope changes. */
-export function McpControlPanel({ baseUrl, clip, calibration, busy, apply, capture }: Props) {
+export function McpControlPanel({ baseUrl, clip, calibration, lensModel, busy, apply, capture, preview, controlPreview }: Props) {
   const [connection, setConnection] = useState<{ url: string; token: string } | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [reveal, setReveal] = useState(false);
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copying' | 'copied' | 'error'>('idle');
   useEffect(() => { setCopyStatus('idle'); }, [connection]);
-  const latest = useRef({ clip, calibration, busy, apply, capture });
-  latest.current = { clip, calibration, busy, apply, capture };
+  const latest = useRef({ clip, calibration, lensModel, busy, apply, capture, preview, controlPreview });
+  latest.current = { clip, calibration, lensModel, busy, apply, capture, preview, controlPreview };
   const alive = useRef(true);
   const session = useRef<string | null>(null);
   const post = async (body: object) => {
@@ -48,9 +53,9 @@ export function McpControlPanel({ baseUrl, clip, calibration, busy, apply, captu
     let previewCapture: object | undefined;
     const poll = async () => {
       try {
-        const { clip: currentClip, calibration: currentCalibration, busy: currentBusy } = latest.current;
+        const { clip: currentClip, calibration: currentCalibration, lensModel: currentLensModel, busy: currentBusy } = latest.current;
         const data = await post({ action: 'poll', session: connection.token,
-          state: { clip: currentClip, calibration: currentCalibration, busy: currentBusy }, result, capture: previewCapture });
+          state: { clip: currentClip, calibration: currentCalibration, lensModel: currentLensModel, busy: currentBusy, preview: latest.current.preview() }, result, capture: previewCapture });
         if (cancelled || !alive.current) return;
         result = undefined;
         previewCapture = undefined;
@@ -63,12 +68,17 @@ export function McpControlPanel({ baseUrl, clip, calibration, busy, apply, captu
               const snapshot = latest.current;
               const captured = snapshot.capture();
               previewCapture = { id: command.id, ...captured,
-                state: { clip: snapshot.clip, calibration: snapshot.calibration, busy: snapshot.busy } };
+                state: { clip: snapshot.clip, calibration: snapshot.calibration, lensModel: snapshot.lensModel, busy: snapshot.busy, preview: snapshot.preview() } };
               result = { commandId: command.id, applied: true, message: 'Previews captured' };
             } catch {
               previewCapture = { id: command.id, error: 'Preview unavailable' };
               result = { commandId: command.id, applied: false, message: 'Capture unavailable; wait for seeking to finish and retry' };
             }
+          } else if (command.type === 'set_preview') {
+            let applied = false;
+            try { applied = fresh && !latest.current.busy && await latest.current.controlPreview(command.patch); } catch { /* Rejected below. */ }
+            if (cancelled || !alive.current) return;
+            result = { commandId: command.id, applied, message: applied ? 'Preview controls applied; wait for seeking=false before capturing' : 'Rejected: stale, busy, or unavailable preview controls' };
           } else if (command.type === 'set_calibration') {
             const applied = fresh && !latest.current.busy && latest.current.apply(command.patch);
             result = { commandId: command.id, applied, message: applied ? 'Calibration applied' : 'Rejected: stale, busy, or invalid controls' };
@@ -94,8 +104,8 @@ export function McpControlPanel({ baseUrl, clip, calibration, busy, apply, captu
         await post({ action: 'disable', session: connection.token });
         session.current = null; setConnection(null); setReveal(false);
       } else {
-        const { clip: currentClip, calibration: currentCalibration, busy: currentBusy } = latest.current;
-        const data = await post({ action: 'enable', state: { clip: currentClip, calibration: currentCalibration, busy: currentBusy } });
+        const { clip: currentClip, calibration: currentCalibration, lensModel: currentLensModel, busy: currentBusy } = latest.current;
+        const data = await post({ action: 'enable', state: { clip: currentClip, calibration: currentCalibration, lensModel: currentLensModel, busy: currentBusy, preview: latest.current.preview() } });
         if (!alive.current) { await post({ action: 'disable', session: data.token }); return; }
         session.current = data.token; setConnection(data);
       }
@@ -121,8 +131,11 @@ export function McpControlPanel({ baseUrl, clip, calibration, busy, apply, captu
           tools: [
             { name: 'get_state', description: 'Read selected clip calibration, busy status, and last command result.' },
             { name: 'capture_previews', description: 'Capture Front, Back, and equirectangular stitched JPEG previews with source times and calibration.' },
+            { name: 'set_preview', description: 'Seek within this clip (pauses), play/pause, or toggle Adaptive Seams preview. Does not save calibration or change exports. Seek and play are separate commands.' },
+            { name: 'set_lens_mode', description: 'Select nominal, metadata_radial, or metadata_absolute (experimental) for this clip. Metadata geometry and supported FOV are checked.' },
             { name: 'set_calibration', description: 'Apply bounded calibration changes to the selected clip; changes auto-save.' },
           ],
+          lensModels: latest.current.lensModel,
           arbitraryFileAccess: false,
           shellAccess: false,
           import: false,
@@ -147,7 +160,7 @@ export function McpControlPanel({ baseUrl, clip, calibration, busy, apply, captu
       </button>
     </div>
     {connection && <div className="mt-2 space-y-2 text-[11px] text-zinc-400">
-      <p>Localhost only. AI can capture this clip’s previews and read and change its calibration; changes auto-save. Switching clips revokes access.</p>
+      <p>Localhost only. AI can seek, play/pause, toggle Adaptive Seams and capture this clip’s previews. Calibration edits auto-save; preview controls do not. Switching clips revokes access.</p>
       <input aria-label="MCP URL" readOnly value={connection.url} className="w-full rounded bg-zinc-900 p-1 font-mono" />
       <p>Client authentication: Bearer token</p>
       <input aria-label="MCP bearer token" readOnly type={reveal ? 'text' : 'password'} value={connection.token} className="w-full rounded bg-zinc-900 p-1 font-mono" />

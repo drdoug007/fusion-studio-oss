@@ -10,6 +10,7 @@ export interface LensProfile {
     back?: LensMetadata;
     fingerprint?: string;
     status: string;
+    geometry?: Record<string, number[]>;
 }
 
 /** Experimental Fusion candidate, not the modern FOVL/POLY convention.
@@ -35,4 +36,24 @@ export function inverseRadial(fraction: number, halfFov: number, lens: LensMetad
 export function usableProfile(profile: LensProfile | null, fullFov: number): profile is LensProfile & { front: LensMetadata; back: LensMetadata } {
     return !!(profile?.available && profile.front && profile.back
         && fullFov / 2 <= Math.min(profile.front.maxHalfFovDeg, profile.back.maxHalfFovDeg));
+}
+
+/** Fixed absolute-capture candidate validated on 0640. UVs here are Y-up,
+ * matching video textures. CTRX and depth translation remain unapplied. */
+export function usableAbsoluteProfile(profile: LensProfile | null, fullFov: number): profile is LensProfile & { front: LensMetadata; back: LensMetadata; geometry: Record<string, number[]> } {
+    return usableProfile(profile, fullFov) && ['CAPW', 'CAPH', 'ANGX', 'ANGY', 'ANGZ'].every(key => {
+        const values = profile.geometry?.[key];
+        return values?.length === 1 && Number.isFinite(values[0]) && (!key.startsWith('CAP') || values[0] > 0);
+    });
+}
+
+/** Row-major body-to-Back matrix: transpose(Rx(ANGX) Ry(ANGY) Rz(ANGZ)).
+ * This is intrinsic XYZ, not the renderer's user-correction Euler convention. */
+export function absoluteBackMatrix(profile: LensProfile): number[] {
+    if (!usableAbsoluteProfile(profile, 180)) throw new Error('Absolute metadata geometry unavailable.');
+    const [x, y, z] = ['ANGX', 'ANGY', 'ANGZ'].map(key => profile.geometry[key][0] * Math.PI / 180);
+    const cx = Math.cos(x), sx = Math.sin(x), cy = Math.cos(y), sy = Math.sin(y), cz = Math.cos(z), sz = Math.sin(z);
+    return [cy * cz, cx * sz + sx * sy * cz, sx * sz - cx * sy * cz,
+        -cy * sz, cx * cz - sx * sy * sz, sx * cz + cx * sy * sz,
+        sy, -sx * cy, cx * cy];
 }
