@@ -5,6 +5,17 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class MotionConventionTest {
+    @Test void diagnosticBiasIsSubtractedInRawChannelsWithoutChangingSourceSamples() {
+        var data=new GpmfExtractor.TelemetryData(List.of(new GpmfExtractor.Vec3Sample(1,.1f,.2f,.3f)),List.of());
+        var corrected=MotionConventionValidation.subtractBiasForDiagnostic(data,new double[]{.01,-.02,.03});
+        assertEquals(.09,corrected.gyroRadSec().getFirst().x(),1e-6);
+        assertEquals(.22,corrected.gyroRadSec().getFirst().y(),1e-6);
+        assertEquals(.27,corrected.gyroRadSec().getFirst().z(),1e-6);
+        assertEquals(.1,data.gyroRadSec().getFirst().x(),1e-6);
+        assertSame(data,MotionConventionValidation.subtractBiasForDiagnostic(data,new double[3]));
+        for(double[] bad:List.of(new double[]{1,0,0},new double[]{0,0},new double[]{Double.NaN,0,0}))
+            assertThrows(IllegalArgumentException.class,()->MotionConventionValidation.subtractBiasForDiagnostic(data,bad));
+    }
     @Test void denseDiagnosticTimesAreSortedUniqueFiniteAndBounded() {
         assertArrayEquals(new double[]{0,10,30},MotionConventionValidation.parseSampleTimes("30,0,10,10"));
         for(String invalid:List.of("NaN","Infinity","-1","86401",""))

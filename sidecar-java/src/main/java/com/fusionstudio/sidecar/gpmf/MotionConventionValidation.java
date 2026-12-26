@@ -5,7 +5,7 @@ import java.nio.file.*;
 import java.util.*;
 
 /** Standalone numerical diagnostic; no video decoding or preset mutations.
- * java ...MotionConventionValidation original.MP4 output.json [accelAxesCSV] [gyroTimeShiftSec] [gyroAxesCSV] [sampleTimesCSV] */
+ * java ...MotionConventionValidation original.MP4 output.json [accelAxesCSV] [gyroTimeShiftSec] [gyroAxesCSV] [sampleTimesCSV] [rawBiasRadSecCSV] */
 public final class MotionConventionValidation {
     private MotionConventionValidation() {}
     static GpmfExtractor.TelemetryData shiftGyroForDiagnostic(GpmfExtractor.TelemetryData data,double shift) {
@@ -27,23 +27,33 @@ public final class MotionConventionValidation {
             throw new IllegalArgumentException("Expected finite sample times within 0..86400 seconds");
         return times;
     }
+    static GpmfExtractor.TelemetryData subtractBiasForDiagnostic(GpmfExtractor.TelemetryData data,double[] bias) {
+        if(bias.length!=3 || Arrays.stream(bias).anyMatch(b->!Double.isFinite(b) || Math.abs(b)>.05))
+            throw new IllegalArgumentException("Expected three finite diagnostic raw gyro biases within ±0.05 rad/s");
+        if(Arrays.stream(bias).allMatch(b->b==0))return data;
+        var gyro=data.gyroRadSec().stream().map(s->new GpmfExtractor.Vec3Sample(s.timestampSec(),
+                (float)(s.x()-bias[0]),(float)(s.y()-bias[1]),(float)(s.z()-bias[2]))).toList();
+        return new GpmfExtractor.TelemetryData(gyro,data.accelMps2(),data.magnetometer(),data.sensorPackets());
+    }
     public static void main(String[] args) throws Exception {
-        if(args.length<2 || args.length>6)throw new IllegalArgumentException("Expected original MP4, output JSON, optional accel axes CSV, gyro time shift, gyro axes CSV, sample times CSV");
+        if(args.length<2 || args.length>7)throw new IllegalArgumentException("Expected original MP4, output JSON, optional accel axes CSV, gyro time shift, gyro axes CSV, sample times CSV, raw bias CSV");
         var accelAxes=MadgwickAHRS.LEGACY_SENSOR_AXES;
         if(args.length>=3)accelAxes=parseAxes(args[2]);
         double gyroShift=args.length>=4 ? Double.parseDouble(args[3]) : 0;
         var selectedAxes=args.length>=5 ? parseAxes(args[4]) : null;
-        var data=shiftGyroForDiagnostic(new GpmfExtractor().extract(Path.of(args[0])),gyroShift);
+        double[] bias=args.length==7 ? Arrays.stream(args[6].split(",")).mapToDouble(Double::parseDouble).toArray() : new double[3];
+        var data=subtractBiasForDiagnostic(shiftGyroForDiagnostic(new GpmfExtractor().extract(Path.of(args[0])),gyroShift),bias);
         Map<String,Object> result=new LinkedHashMap<>();
         result.put("source",Path.of(args[0]).toAbsolutePath().toString());
         result.put("gyroTimeShiftSec",gyroShift);
+        result.put("rawGyroBiasRadSec",Arrays.stream(bias).boxed().toList());
         result.put("gyroSampleCount",data.gyroRadSec().size());result.put("accelSampleCount",data.accelMps2().size());
         if(selectedAxes==null) {
             result.put("gyro",data.gyroRadSec().stream().map(s->List.of(s.timestampSec(),s.x(),s.y(),s.z())).toList());
             result.put("accel",data.accelMps2().stream().map(s->List.of(s.timestampSec(),s.x(),s.y(),s.z())).toList());
         }
         List<Object> candidates=new ArrayList<>();
-        double[] times=args.length==6 ? parseSampleTimes(args[5]) : new double[]{0,30,60,180,260,315,330,350,375,400};
+        double[] times=args.length>=6 ? parseSampleTimes(args[5]) : new double[]{0,30,60,180,260,315,330,350,375,400};
         if(data.gyroRadSec().isEmpty() || times[times.length-1]>data.gyroRadSec().getLast().timestampSec())
             throw new IllegalArgumentException("Requested diagnostic times exceed available gyro samples");
         for(int x=1;x<=3;x++)for(int y=1;y<=3;y++)for(int z=1;z<=3;z++) {

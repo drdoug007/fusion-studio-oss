@@ -1,0 +1,85 @@
+{
+  "selectionSource": "calibration-results/0640-early-gyro-bias/resolved.json",
+  "selectedFromLocalMotion": {
+    "axes": [
+      2,
+      -3,
+      -1
+    ],
+    "gyroTimeShiftSec": -0.04,
+    "selectionMethod": "Frozen prior source-motion selection; not re-ranked"
+  },
+  "accelerometerAxesUsed": [
+    -2,
+    3,
+    1
+  ],
+  "referenceComparison": {
+    "axes": [
+      2,
+      -3,
+      -1
+    ],
+    "initialHeadingAlignmentDeg": 177.39080169757588,
+    "frames": [
+      {
+        "time": 0.0,
+        "sampleTime": 0.04,
+        "upErrorDeg": 6.799540317726183,
+        "headingResidualDeg": -1.048549417196512e-14,
+        "orientationErrorDeg": 6.799540317726663
+      },
+      {
+        "time": 180.0,
+        "sampleTime": 179.99978,
+        "upErrorDeg": 1.935939192780459,
+        "headingResidualDeg": 91.8543902628088,
+        "orientationErrorDeg": 91.87022106567339
+      },
+      {
+        "time": 375.0,
+        "sampleTime": 374.9998978125,
+        "upErrorDeg": 2.0479391033851724,
+        "headingResidualDeg": 61.141186121123816,
+        "orientationErrorDeg": 61.17215812572642
+      }
+    ]
+  },
+  "acceptance": {
+    "passed": false,
+    "criterion": "Lower full orientation error at every frozen checkpoint after one time-zero heading alignment; tilt-only improvement is insufficient.",
+    "frames": [
+      {
+        "time": 0,
+        "oldOrientationDeg": 11.565194845730339,
+        "newOrientationDeg": 6.799540317726663,
+        "oldUpDeg": 11.565194845730076,
+        "newUpDeg": 6.799540317726183
+      },
+      {
+        "time": 180,
+        "oldOrientationDeg": 71.17415982868161,
+        "newOrientationDeg": 91.87022106567339,
+        "oldUpDeg": 37.08419386998105,
+        "newUpDeg": 1.935939192780459
+      },
+      {
+        "time": 375,
+        "oldOrientationDeg": 39.606001531518665,
+        "newOrientationDeg": 61.17215812572642,
+        "oldUpDeg": 39.13381156280623,
+        "newUpDeg": 2.0479391033851724
+      }
+    ]
+  },
+  "gyroTimeShiftSec": -0.04,
+  "baselineSource": "calibration-results/0640-motion/legacy.json",
+  "productionChanged": false,
+  "rawGyroBiasRadSec": [
+    -0.009242552949914946,
+    -0.0019922852015852367,
+    0.007855912867323171
+  ],
+  "biasReport": "calibration-results/0640-early-gyro-bias/visual-bias.json",
+  "limits": "No reference-based candidate reselection. Negative sampling shift leaves the first shifted gyro sample after media zero; initial heading is fit once. No runtime correction applied by this diagnostic."
+}

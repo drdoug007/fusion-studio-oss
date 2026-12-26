@@ -7,7 +7,7 @@ import cv2
 import numpy as np
 from scipy.spatial.transform import Rotation
 from validate_projection import Hypothesis, collect, lens_rays, reference_rays, robust_rotation, fit_rotation, transform_points, angles
-from validate_motion_conventions import optical_poses, reference_acceptance
+from validate_motion_conventions import optical_poses, reference_acceptance, validate_frozen_bias
 
 
 DEFAULT_TIMES=[0,10,20,30,45,60,90,120,150,180,210,240,260,300,330,350,375,400]
@@ -70,6 +70,8 @@ def main() -> None:
     for key in ['front','back','reference','out','work-dir']:p.add_argument('--'+key,type=Path,required=True)
     p.add_argument('--legacy-motion',type=Path);p.add_argument('--candidate-motion',type=Path)
     p.add_argument('--selection',type=Path,default=Path('calibration-results/0640-motion-baselines-expanded/resolved.json'))
+    p.add_argument('--bias-report',type=Path,help='Independent local bias estimate, required for nonzero diagnostic bias')
+    p.add_argument('--observations',type=Path,help='Reuse an existing optical observation set without changing that file')
     p.add_argument('--collect-only',action='store_true');p.add_argument('--times',nargs='+',type=float,default=DEFAULT_TIMES)
     p.add_argument('--ffmpeg',default='/opt/homebrew/bin/ffmpeg')
     args=p.parse_args()
@@ -79,7 +81,8 @@ def main() -> None:
     extra=json.loads(Path('calibration-results/0640-fixed/landmarks.json').read_text())
     frozen=json.loads(Path('calibration-results/0640/metrics.json').read_text());h=Hypothesis(**frozen['bestTrainingCandidate']['hypothesis'])
     saved=args.out/'observations.json'
-    previous=json.loads(saved.read_text()) if saved.exists() else {'frames':[],'metadataFingerprint':frozen['metadataFingerprint']}
+    cached=args.observations or saved
+    previous=json.loads(cached.read_text()) if cached.exists() else {'frames':[],'metadataFingerprint':frozen['metadataFingerprint']}
     if previous['metadataFingerprint']!=frozen['metadataFingerprint']:raise ValueError('Observation metadata mismatch')
     frames={float(f['time']):f for f in previous['frames']}
     for item in primary['frames']+extra['frames']:frames.setdefault(float(item['time']),item)
@@ -116,12 +119,16 @@ def main() -> None:
         raise ValueError('Legacy dump is not the unchanged production convention')
     if candidate_motion['candidates'][0]['axes']!=chosen['axes'] or abs(candidate_motion['gyroTimeShiftSec']-chosen['gyroTimeShiftSec'])>1e-8:
         raise ValueError('Candidate differs from the frozen independent visual-motion selection')
+    validate_frozen_bias(legacy_motion,{'axes':[2,1,3],'gyroTimeShiftSec':0})
+    actual_bias=validate_frozen_bias(candidate_motion,chosen,json.loads(args.bias_report.read_text()) if args.bias_report else None)
     legacy=trajectory(poses,legacy_motion);candidate=trajectory(poses,candidate_motion)
     before=[r for r in legacy['frames'] if r['time'] in [0,180,375]];after=[r for r in candidate['frames'] if r['time'] in [0,180,375]]
     report={'metadataFingerprint':frozen['metadataFingerprint'],'requestedTimes':args.times,'poseSupport':support,
         'legacy':legacy,'candidate':candidate,'acceptance':reference_acceptance(before,after),'productionChanged':False,
         'configuration':{'selectionSource':str(args.selection),'gyroAxes':chosen['axes'],
-            'gyroTimeShiftSec':chosen['gyroTimeShiftSec'],'accelerometerAxes':candidate_motion['accelerometerAxes']},
+            'gyroTimeShiftSec':chosen['gyroTimeShiftSec'],'accelerometerAxes':candidate_motion['accelerometerAxes'],
+            'rawGyroBiasRadSec':actual_bias.tolist(),'biasReport':str(args.bias_report) if args.bias_report else None,
+            'observationsSource':str(cached)},
         'limits':'Only one initial yaw alignment per trajectory. No reference-based model reselection or per-frame correction. Heading is wrapped ±180 degrees; gaps can hide multiple turns. Point holdout is not temporal independence. Frozen reference poses are unchanged, even if the new quality screen is stricter.'}
     (args.out/'trajectory.json').write_text(json.dumps(report,indent=2,allow_nan=False))
     import matplotlib

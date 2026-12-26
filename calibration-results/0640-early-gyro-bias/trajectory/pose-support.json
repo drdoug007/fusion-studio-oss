@@ -1,0 +1,506 @@
+[
+  {
+    "supported": true,
+    "reasons": [],
+    "bodyToReferenceMatrix": [
+      [
+        -0.9977727117192355,
+        0.0209265138271274,
+        0.06333795676753723
+      ],
+      [
+        0.05464053730775197,
+        0.8010500290742001,
+        0.5960983665494664
+      ],
+      [
+        -0.03826261140021061,
+        0.5982315036332216,
+        -0.8004092956916299
+      ]
+    ],
+    "landmarkCount": 825,
+    "trainingInliers": 618,
+    "heldOutCount": 207,
+    "heldOutP90Deg": 0.19807713584104783,
+    "lensPoseDisagreementDeg": 0.17749017111723916,
+    "poseSource": "unchanged frozen reference pose",
+    "time": 0
+  },
+  {
+    "supported": true,
+    "reasons": [],
+    "bodyToReferenceMatrix": [
+      [
+        -0.9258020820602064,
+        0.15824537825272178,
+        -0.3432912831905893
+      ],
+      [
+        -0.024532296535077158,
+        0.881090130125767,
+        0.47231170747894324
+      ],
+      [
+        0.3772117061806322,
+        0.44568888572255494,
+        -0.8118329544085314
+      ]
+    ],
+    "landmarkCount": 2317,
+    "trainingInliers": 1719,
+    "heldOutCount": 580,
+    "heldOutP90Deg": 0.26548699798799213,
+    "lensPoseDisagreementDeg": 0.14364718481152286,
+    "poseSource": "new held-out-checked optical measurement",
+    "time": 10
+  },
+  {
+    "supported": true,
+    "reasons": [],
+    "bodyToReferenceMatrix": [
+      [
+        -0.7019067490147156,
+        0.35099166301483675,
+        -0.6197836462683344
+      ],
+      [
+        0.03166737737135933,
+        0.8846716660275249,
+        0.4651378511135179
+      ],
+      [
+        0.711564538814303,
+        0.3068564743038038,
+        -0.6320719984937047
+      ]
+    ],
+    "landmarkCount": 1986,
+    "trainingInliers": 1464,
+    "heldOutCount": 497,
+    "heldOutP90Deg": 0.2720183592800119,
+    "lensPoseDisagreementDeg": 0.2603122291153718,
+    "poseSource": "new held-out-checked optical measurement",
+    "time": 20
+  },
+  {
+    "supported": true,
+    "reasons": [],
+    "bodyToReferenceMatrix": [
+      [
+        -0.5559808453832993,
+        0.4262203772765173,
+        -0.7135975683542761
+      ],
+      [
+        -0.021392367706508063,
+        0.8508980743925434,
+        0.5248950691318904
+      ],
+      [
+        0.8309197711998322,
+        0.3070971458501786,
+        -0.4639651677010817
+      ]
+    ],
+    "landmarkCount": 775,
+    "trainingInliers": 580,
+    "heldOutCount": 194,
+    "heldOutP90Deg": 0.2579193719647484,
+    "lensPoseDisagreementDeg": 0.2930583241480962,
+    "poseSource": "unchanged frozen reference pose",
+    "time": 30
+  },
+  {
+    "supported": true,
+    "reasons": [],
+    "bodyToReferenceMatrix": [
+      [
+        -0.9818512447683007,
+        0.13247052197096884,
+        -0.13571917313216636
+      ],
+      [
+        0.05023067718575408,
+        0.8717053076587143,
+        0.4874492134254488
+      ],
+      [
+        0.1828797753071684,
+        0.47178535098958596,
+        -0.8625390254215939
+      ]
+    ],
+    "landmarkCount": 2338,
+    "trainingInliers": 1738,
+    "heldOutCount": 586,
+    "heldOutP90Deg": 0.3080935043750651,
+    "lensPoseDisagreementDeg": 0.3784851358261086,
+    "poseSource": "new held-out-checked optical measurement",
+    "time": 45
+  },
+  {
+    "supported": true,
+    "reasons": [],
+    "bodyToReferenceMatrix": [
+      [
+        -0.8522536339352713,
+        0.3220032523568043,
+        -0.4122834569998713
+      ],
+      [
+        0.012084852648846789,
+        0.8000190981976505,
+        0.5998528143265429
+      ],
+      [
+        0.5229891966193759,
+        0.5062443560086949,
+        -0.6857105455137475
+      ]
+    ],
+    "landmarkCount": 2093,
+    "trainingInliers": 1503,
+    "heldOutCount": 524,
+    "heldOutP90Deg": 0.3975606242581374,
+    "lensPoseDisagreementDeg": 0.41655196016169793,
+    "poseSource": "new held-out-checked optical measurement",
+    "time": 60
+  },
+  {
+    "supported": true,
+    "reasons": [],
+    "bodyToReferenceMatrix": [
+      [
+        -0.2003006050539944,
+        0.4929867065714839,
+        -0.8466662711829294
+      ],
+      [
+        -0.0221124606553649,
+        0.8616844019612024,
+        0.5069625533513618
+      ],
+      [
+        0.9794849190767407,
+        0.12026678078575277,
+        -0.16169475792573812
+      ]
+    ],
+    "landmarkCount": 2188,
+    "trainingInliers": 1622,
+    "heldOutCount": 548,
+    "heldOutP90Deg": 0.265736854137904,
+    "lensPoseDisagreementDeg": 0.23620040046240276,
+    "poseSource": "new held-out-checked optical measurement",
+    "time": 90
+  },
+  {
+    "supported": true,
+    "reasons": [],
+    "bodyToReferenceMatrix": [
+      [
+        -0.8333176684051432,
+        -0.23478522685945524,
+        0.5004573516018839
+      ],
+      [
+        -0.13429818792253215,
+        0.9641848132229281,
+        0.22871738602693725
+      ],
+      [
+        -0.536232841445339,
+        0.12338372339504396,
+        -0.8350034709847828
+      ]
+    ],
+    "landmarkCount": 3032,
+    "trainingInliers": 2268,
+    "heldOutCount": 759,
+    "heldOutP90Deg": 0.21284615540536111,
+    "lensPoseDisagreementDeg": 0.25542596257568023,
+    "poseSource": "new held-out-checked optical measurement",
+    "time": 120
+  },
+  {
+    "supported": true,
+    "reasons": [],
+    "bodyToReferenceMatrix": [
+      [
+        0.8683215171075387,
+        -0.26682633475843437,
+        0.4181165507456531
+      ],
+      [
+        0.08025132298117288,
+        0.9074449707928309,
+        0.4124358739762696
+      ],
+      [
+        -0.4894665137553678,
+        -0.32457253744298437,
+        0.8093671601010188
+      ]
+    ],
+    "landmarkCount": 2161,
+    "trainingInliers": 1617,
+    "heldOutCount": 541,
+    "heldOutP90Deg": 0.3035843007751247,
+    "lensPoseDisagreementDeg": 0.3745240628054327,
+    "poseSource": "new held-out-checked optical measurement",
+    "time": 150
+  },
+  {
+    "supported": true,
+    "reasons": [],
+    "bodyToReferenceMatrix": [
+      [
+        0.13272949503429843,
+        0.4482717375199842,
+        -0.8839883090226675
+      ],
+      [
+        -0.0077830908759281,
+        0.8923232820023846,
+        0.45132979504228427
+      ],
+      [
+        0.9911217405769877,
+        -0.05302461444751452,
+        0.12192655829775284
+      ]
+    ],
+    "landmarkCount": 485,
+    "trainingInliers": 356,
+    "heldOutCount": 122,
+    "heldOutP90Deg": 0.38029265338922036,
+    "lensPoseDisagreementDeg": 0.33849677606404416,
+    "poseSource": "unchanged frozen reference pose",
+    "time": 180
+  },
+  {
+    "supported": true,
+    "reasons": [],
+    "bodyToReferenceMatrix": [
+      [
+        0.9661816697330617,
+        0.10285193266238049,
+        -0.23646238817081994
+      ],
+      [
+        -0.0021924634814892707,
+        0.9202536927612304,
+        0.3913161561489685
+      ],
+      [
+        0.25785300885527174,
+        -0.37756406199072245,
+        0.8893577485564228
+      ]
+    ],
+    "landmarkCount": 2861,
+    "trainingInliers": 2137,
+    "heldOutCount": 716,
+    "heldOutP90Deg": 0.2733298149334398,
+    "lensPoseDisagreementDeg": 0.18871968389092744,
+    "poseSource": "new held-out-checked optical measurement",
+    "time": 210
+  },
+  {
+    "supported": true,
+    "reasons": [],
+    "bodyToReferenceMatrix": [
+      [
+        0.7757539217833439,
+        -0.30711187023262043,
+        0.5512605119178986
+      ],
+      [
+        -0.03928789547343467,
+        0.8483804031104719,
+        0.527927223097446
+      ],
+      [
+        -0.6298113321519627,
+        -0.43119947910489664,
+        0.6460686458207332
+      ]
+    ],
+    "landmarkCount": 1645,
+    "trainingInliers": 1221,
+    "heldOutCount": 412,
+    "heldOutP90Deg": 0.2813277284210906,
+    "lensPoseDisagreementDeg": 0.2861134288152698,
+    "poseSource": "new held-out-checked optical measurement",
+    "time": 240
+  },
+  {
+    "supported": true,
+    "reasons": [],
+    "bodyToReferenceMatrix": [
+      [
+        -0.9038166544287012,
+        0.27112985808440343,
+        -0.3310650317270619
+      ],
+      [
+        0.08697479259796165,
+        0.8739052288880043,
+        0.4782520636387737
+      ],
+      [
+        0.41898787647120633,
+        0.4034578676607193,
+        -0.8134315634353105
+      ]
+    ],
+    "landmarkCount": 814,
+    "trainingInliers": 604,
+    "heldOutCount": 204,
+    "heldOutP90Deg": 0.3407545943165998,
+    "lensPoseDisagreementDeg": 0.5572383993743452,
+    "poseSource": "new held-out-checked optical measurement",
+    "time": 260
+  },
+  {
+    "supported": true,
+    "reasons": [],
+    "bodyToReferenceMatrix": [
+      [
+        0.21079413295625124,
+        0.34819351494104817,
+        -0.9134150807076813
+      ],
+      [
+        0.10288797030001845,
+        0.9213178044624984,
+        0.3749500883423585
+      ],
+      [
+        0.9721007659079196,
+        -0.17301670246943857,
+        0.15838346374491638
+      ]
+    ],
+    "landmarkCount": 2620,
+    "trainingInliers": 1904,
+    "heldOutCount": 656,
+    "heldOutP90Deg": 0.3081606195422064,
+    "lensPoseDisagreementDeg": 0.17994243849912633,
+    "poseSource": "new held-out-checked optical measurement",
+    "time": 300
+  },
+  {
+    "supported": true,
+    "reasons": [],
+    "bodyToReferenceMatrix": [
+      [
+        0.7995977553282801,
+        -0.23106938346701683,
+        0.5543016955577068
+      ],
+      [
+        -0.030038119084537546,
+        0.9064673789307435,
+        0.4212061280849232
+      ],
+      [
+        -0.5997842454381735,
+        -0.35344565488714397,
+        0.7178683918139586
+      ]
+    ],
+    "landmarkCount": 819,
+    "trainingInliers": 613,
+    "heldOutCount": 206,
+    "heldOutP90Deg": 0.29531902940266597,
+    "lensPoseDisagreementDeg": 0.3279383802552762,
+    "poseSource": "unchanged frozen reference pose",
+    "time": 330
+  },
+  {
+    "supported": true,
+    "reasons": [],
+    "bodyToReferenceMatrix": [
+      [
+        0.5439899855672499,
+        -0.46252329902773903,
+        0.7001050588726233
+      ],
+      [
+        -0.1168442074123287,
+        0.7844761218670798,
+        0.6090522517933661
+      ],
+      [
+        -0.8309165582636606,
+        -0.41312154637210763,
+        0.3727039859276935
+      ]
+    ],
+    "landmarkCount": 741,
+    "trainingInliers": 554,
+    "heldOutCount": 186,
+    "heldOutP90Deg": 0.19607813474044503,
+    "lensPoseDisagreementDeg": 0.27883184654434745,
+    "poseSource": "new held-out-checked optical measurement",
+    "time": 350
+  },
+  {
+    "supported": true,
+    "reasons": [],
+    "bodyToReferenceMatrix": [
+      [
+        -0.4229529266017765,
+        0.5455899226583243,
+        -0.7234932329833337
+      ],
+      [
+        0.24178979591515953,
+        0.837426504112438,
+        0.4901576734085946
+      ],
+      [
+        0.8732974959716184,
+        0.03238034131544343,
+        -0.4861100667811743
+      ]
+    ],
+    "landmarkCount": 697,
+    "trainingInliers": 519,
+    "heldOutCount": 175,
+    "heldOutP90Deg": 0.2347563211101337,
+    "lensPoseDisagreementDeg": 0.30185268055196574,
+    "poseSource": "unchanged frozen reference pose",
+    "time": 375
+  },
+  {
+    "supported": true,
+    "reasons": [],
+    "bodyToReferenceMatrix": [
+      [
+        0.38315817853312867,
+        0.42765575618580093,
+        -0.8187187334025798
+      ],
+      [
+        0.1082107862270846,
+        0.8594776450248423,
+        0.4995884340601423
+      ],
+      [
+        0.9173223184722424,
+        -0.2800155922510389,
+        0.28303892334625813
+      ]
+    ],
+    "landmarkCount": 2458,
+    "trainingInliers": 1794,
+    "heldOutCount": 615,
+    "heldOutP90Deg": 0.42530224397822236,
+    "lensPoseDisagreementDeg": 0.398024787525283,
+    "poseSource": "new held-out-checked optical measurement",
+    "time": 400
+  }
+]

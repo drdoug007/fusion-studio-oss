@@ -1,5 +1,13 @@
 # Read-only Fusion projection validation
 
+The expanded early-motion bias test is in
+`calibration-results/0640-early-gyro-bias/REPORT.md`. It adds seven reviewed
+source-motion anchors, freezes axes/timing through `--frozen-selection`, and
+fits bias with `--balance-epochs` so correlated baselines cannot dominate.
+Local validation and stability improve, but the full-reference gate still
+fails; production stabilization remains unchanged. Nonzero diagnostic biases
+require a matching, locally supported bias report before reference comparison.
+
 The 18-point heading/horizon comparison is documented in
 `calibration-results/0640-heading-trajectory/REPORT.md`, with PNG/SVG plots and
 checkpointed optical observations. `measure_heading_trajectory.py` preserves

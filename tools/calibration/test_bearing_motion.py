@@ -1,7 +1,10 @@
 import unittest
+import json
+import tempfile
+from pathlib import Path
 import numpy as np
 from scipy.spatial.transform import Rotation
-from validate_bearing_motion import unit, skew, depths, pose_from_essential, separation_fit, rank_gyro
+from validate_bearing_motion import unit, skew, depths, pose_from_essential, separation_fit, rank_gyro, frozen_selection
 
 
 def scene(seed=14, planar=False, translation=True, outliers=0):
@@ -18,6 +21,18 @@ def scene(seed=14, planar=False, translation=True, outliers=0):
 
 
 class BearingMotionTest(unittest.TestCase):
+    def test_new_collection_preserves_frozen_axes_and_timing_without_new_scores(self):
+        rows=[{'supported':True,'start':time,'training':flag} for time,flag in [(10,True),(45,True),(60,False)]]
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'selection.json'
+            path.write_text(json.dumps({'gyroRanking':[{'axes':[2,-3,-1],'gyroTimeShiftSec':-.04,'trainingRmsDeg':.25}]}))
+            ranked,support=frozen_selection(rows,path)
+        self.assertEqual(ranked[0]['axes'],[2,-3,-1])
+        self.assertEqual(ranked[0]['gyroTimeShiftSec'],-.04)
+        self.assertNotIn('trainingRmsDeg',ranked[0])
+        self.assertEqual(support['trainingEpochs'],2)
+        self.assertEqual(support['validationEpochs'],1)
+
     def test_spherical_cheirality_including_rear_hemisphere(self):
         rng=np.random.default_rng(42)
         points=unit(rng.normal(size=(100,3)))*rng.uniform(3,10,(100,1))

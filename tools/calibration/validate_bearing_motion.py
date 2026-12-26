@@ -190,11 +190,22 @@ def rank_gyro(rows: list[dict], gyro: np.ndarray) -> tuple[list[dict],dict]:
     return sorted(ranked,key=lambda r:r['trainingRmsDeg']),support
 
 
+def frozen_selection(rows: list[dict], source: Path) -> tuple[list[dict],dict]:
+    chosen=json.loads(source.read_text())['gyroRanking'][0]
+    supported=[r for r in rows if r['supported'] and r['start']>.2]
+    support={name:sum(row['training']==flag for row in supported) for flag,name in [(True,'trainingIntervals'),(False,'validationIntervals')]}
+    support.update({name:len({round(row['start']/5) for row in supported if row['training']==flag})
+        for flag,name in [(True,'trainingEpochs'),(False,'validationEpochs')]})
+    return [{'axes':chosen['axes'],'gyroTimeShiftSec':chosen['gyroTimeShiftSec'],
+        'selectionMethod':'Frozen prior source-motion selection; not re-ranked'}],support
+
+
 def main() -> None:
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--tracks',type=Path,default=Path('calibration-results/0640-visual-motion/measurements.json'))
     parser.add_argument('--telemetry',type=Path,required=True)
     parser.add_argument('--out',type=Path,required=True)
+    parser.add_argument('--frozen-selection',type=Path,help='Preserve prior gyro axes/timing instead of re-ranking on this collection')
     args=parser.parse_args();tracks=json.loads(args.tracks.read_text())
     doc=json.loads(Path('calibration-results/0640/landmarks.json').read_text())
     frozen=json.loads(Path('calibration-results/0640/metrics.json').read_text())
@@ -226,7 +237,8 @@ def main() -> None:
         print(json.dumps({'time':row['start'],'oldDisagreementDeg':row['lensDisagreementDeg'],
             'newDisagreementDeg':disagreement,'supported':row['supported'],
             'reasons':[l['separated']['reasons'] for l in row['lenses']]}),flush=True)
-    gyro=np.asarray(json.loads(args.telemetry.read_text())['gyro']);ranking,support=rank_gyro(rows,gyro)
+    if args.frozen_selection:ranking,support=frozen_selection(rows,args.frozen_selection)
+    else:ranking,support=rank_gyro(rows,np.asarray(json.loads(args.telemetry.read_text())['gyro']))
     comparable=[r for r in rows if r['separatedDisagreementDeg'] is not None and r['lensDisagreementDeg'] is not None]
     summary={'pairedIntervals':len(comparable),'supportedIntervals':sum(r['supported'] for r in rows),
         'improvedDisagreementIntervals':sum(r['separatedDisagreementDeg']<r['lensDisagreementDeg'] for r in comparable),
@@ -241,6 +253,7 @@ def main() -> None:
     report={'sourceTracks':str(args.tracks),'sourceTracksSha256':hashlib.sha256(args.tracks.read_bytes()).hexdigest(),
         'metadataFingerprint':frozen['metadataFingerprint'],'sourceFrameSize':size.tolist(),
         'summary':summary,'baselines':by_baseline,
+        'frozenSelectionSource':str(args.frozen_selection) if args.frozen_selection else None,
         'intervals':rows,'gyroRanking':ranking,'gyroSupport':support,'productionChanged':False,
         'referenceGate':{'evaluated':False,'passed':False,'reason':
             'No candidate promoted: insufficient independent motion support.' if not ranking else

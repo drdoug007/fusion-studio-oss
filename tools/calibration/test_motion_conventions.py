@@ -2,9 +2,17 @@ import itertools
 import unittest
 import numpy as np
 from scipy.spatial.transform import Rotation
-from validate_motion_conventions import kinematic_scores,reference_errors,reference_acceptance
+from validate_motion_conventions import kinematic_scores,reference_errors,reference_acceptance,validate_frozen_bias
 
 class MotionConventionTest(unittest.TestCase):
+    def test_bias_comparison_requires_matching_independent_local_support(self):
+        chosen={'axes':[2,-3,-1],'gyroTimeShiftSec':-.04}
+        motion={'rawGyroBiasRadSec':[.01,-.002,.008]}
+        report=dict(chosen,locallySupported=True,selectedAxes=chosen['axes'],rawBiasRadSec=motion['rawGyroBiasRadSec'])
+        np.testing.assert_allclose(validate_frozen_bias(motion,chosen,report),motion['rawGyroBiasRadSec'])
+        with self.assertRaises(ValueError):validate_frozen_bias(motion,chosen)
+        with self.assertRaises(ValueError):validate_frozen_bias(motion,chosen,dict(report,locallySupported=False))
+        with self.assertRaises(ValueError):validate_frozen_bias(motion,chosen,dict(report,rawBiasRadSec=[0,0,0]))
     def test_reference_gate_rejects_tilt_only_improvement_missing_times_and_nonfinite_error(self):
         old=[{'time':t,'orientationErrorDeg':10,'upErrorDeg':5} for t in [0,180,375]]
         new=[{'time':t,'orientationErrorDeg':8,'upErrorDeg':1} for t in [0,180,375]]

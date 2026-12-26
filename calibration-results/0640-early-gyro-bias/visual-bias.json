@@ -1,0 +1,261 @@
+{
+  "rawBiasRadSec": [
+    -0.009242552949914946,
+    -0.0019922852015852367,
+    0.007855912867323171
+  ],
+  "locallySupported": true,
+  "reasons": [],
+  "trainingWeighting": "equal_epoch",
+  "trainingEpochs": 7,
+  "validationEpochs": 5,
+  "epochRemovalFits": [
+    {
+      "excludedEpoch": 0,
+      "rawBiasRadSec": [
+        -0.009813997385852497,
+        -0.0019123910879600458,
+        0.009963354698448503
+      ],
+      "differenceFromAllRadSec": 0.0021850040925208425
+    },
+    {
+      "excludedEpoch": 2,
+      "rawBiasRadSec": [
+        -0.00880351371632338,
+        -0.0007680383858861311,
+        0.009327630529781434
+      ],
+      "differenceFromAllRadSec": 0.0019640490300330293
+    },
+    {
+      "excludedEpoch": 9,
+      "rawBiasRadSec": [
+        -0.008452021784914998,
+        -0.0026370360442848555,
+        0.005954758707621414
+      ],
+      "differenceFromAllRadSec": 0.0021575519254352464
+    },
+    {
+      "excludedEpoch": 18,
+      "rawBiasRadSec": [
+        -0.009686657430914495,
+        -0.0018655493082978295,
+        0.008405209303696641
+      ],
+      "differenceFromAllRadSec": 0.0007176470941234477
+    },
+    {
+      "excludedEpoch": 30,
+      "rawBiasRadSec": [
+        -0.008769770116832784,
+        -0.002472683475881963,
+        0.007319566523336321
+      ],
+      "differenceFromAllRadSec": 0.0008613788422712326
+    },
+    {
+      "excludedEpoch": 52,
+      "rawBiasRadSec": [
+        -0.009192628405662104,
+        -0.00201567986435164,
+        0.008033212617277774
+      ],
+      "differenceFromAllRadSec": 0.00018567437006429373
+    },
+    {
+      "excludedEpoch": 66,
+      "rawBiasRadSec": [
+        -0.009815997477835734,
+        -0.0018428957140601038,
+        0.00724265277888466
+      ],
+      "differenceFromAllRadSec": 0.0008527858943820116
+    }
+  ],
+  "comparisons": [
+    {
+      "time": 1.0010000000000001,
+      "end": 1.5015,
+      "training": true,
+      "beforeDeg": 0.229055221152947,
+      "afterDeg": 0.32453912586433403
+    },
+    {
+      "time": 10.01,
+      "end": 10.5105,
+      "training": true,
+      "beforeDeg": 0.4974589602865434,
+      "afterDeg": 0.15932500819945303
+    },
+    {
+      "time": 10.01,
+      "end": 11.011000000000001,
+      "training": true,
+      "beforeDeg": 0.6523980239275476,
+      "afterDeg": 0.12430848803935764
+    },
+    {
+      "time": 19.986633333333334,
+      "end": 20.487133333333333,
+      "training": false,
+      "beforeDeg": 0.2194324420453004,
+      "afterDeg": 0.13831344946558505
+    },
+    {
+      "time": 19.986633333333334,
+      "end": 20.987633333333335,
+      "training": false,
+      "beforeDeg": 0.44600415596020676,
+      "afterDeg": 0.2925757697839132
+    },
+    {
+      "time": 45.011633333333336,
+      "end": 45.11173333333333,
+      "training": true,
+      "beforeDeg": 0.5331685343999546,
+      "afterDeg": 0.4766300275694699
+    },
+    {
+      "time": 45.011633333333336,
+      "end": 45.51213333333333,
+      "training": true,
+      "beforeDeg": 0.7789152926392254,
+      "afterDeg": 0.49213864217523257
+    },
+    {
+      "time": 45.011633333333336,
+      "end": 46.01263333333333,
+      "training": true,
+      "beforeDeg": 1.1231242927130947,
+      "afterDeg": 0.5038458173809418
+    },
+    {
+      "time": 59.99326666666667,
+      "end": 60.09336666666667,
+      "training": false,
+      "beforeDeg": 0.21394391335911608,
+      "afterDeg": 0.24519238309491312
+    },
+    {
+      "time": 59.99326666666667,
+      "end": 60.493766666666666,
+      "training": false,
+      "beforeDeg": 0.6861700545934184,
+      "afterDeg": 0.41287006575012275
+    },
+    {
+      "time": 59.99326666666667,
+      "end": 60.99426666666667,
+      "training": false,
+      "beforeDeg": 0.8386521697114807,
+      "afterDeg": 0.651274880412704
+    },
+    {
+      "time": 89.9899,
+      "end": 90.09,
+      "training": true,
+      "beforeDeg": 0.07797474258313561,
+      "afterDeg": 0.06479477285713435
+    },
+    {
+      "time": 89.9899,
+      "end": 90.49040000000001,
+      "training": true,
+      "beforeDeg": 0.20807345304399683,
+      "afterDeg": 0.16191601275106474
+    },
+    {
+      "time": 119.98653333333334,
+      "end": 120.48703333333333,
+      "training": false,
+      "beforeDeg": 0.21892704437629884,
+      "afterDeg": 0.16055738906731148
+    },
+    {
+      "time": 119.98653333333334,
+      "end": 120.98753333333333,
+      "training": false,
+      "beforeDeg": 0.5885887909486841,
+      "afterDeg": 0.2825374018368009
+    },
+    {
+      "time": 150.01653333333334,
+      "end": 150.11663333333334,
+      "training": true,
+      "beforeDeg": 0.19350421209927096,
+      "afterDeg": 0.16973160411502852
+    },
+    {
+      "time": 150.01653333333334,
+      "end": 150.51703333333333,
+      "training": true,
+      "beforeDeg": 0.588097489720795,
+      "afterDeg": 0.32402618595211874
+    },
+    {
+      "time": 180.01316666666668,
+      "end": 180.51366666666667,
+      "training": false,
+      "beforeDeg": 0.2238794690131143,
+      "afterDeg": 0.16540033623500022
+    },
+    {
+      "time": 180.01316666666668,
+      "end": 181.01416666666668,
+      "training": false,
+      "beforeDeg": 0.4489767821554463,
+      "afterDeg": 0.3564190220391894
+    },
+    {
+      "time": 259.99306666666666,
+      "end": 260.09316666666666,
+      "training": true,
+      "beforeDeg": 0.09940079740875853,
+      "afterDeg": 0.09920685626310786
+    },
+    {
+      "time": 329.9963333333333,
+      "end": 330.0964333333333,
+      "training": true,
+      "beforeDeg": 0.0634197956842724,
+      "afterDeg": 0.03599720377774493
+    },
+    {
+      "time": 329.9963333333333,
+      "end": 330.4968333333333,
+      "training": true,
+      "beforeDeg": 0.3766777301259253,
+      "afterDeg": 0.2555781677143087
+    },
+    {
+      "time": 375.0079666666667,
+      "end": 375.1080666666667,
+      "training": false,
+      "beforeDeg": 0.23156452156280796,
+      "afterDeg": 0.2759882092524731
+    }
+  ],
+  "summary": {
+    "training": {
+      "count": 13,
+      "beforeRmsDeg": 0.5163784130056225,
+      "afterRmsDeg": 0.2922163160641017
+    },
+    "validation": {
+      "count": 10,
+      "beforeRmsDeg": 0.4654781647078951,
+      "afterRmsDeg": 0.3310043047922165
+    }
+  },
+  "productionChanged": false,
+  "limits": "Constant bias is camera/temperature dependent. Intervals sharing an epoch are correlated and do not establish calibration for other footage. No reference heading or per-frame correction used. Full reference gate still required.",
+  "selectedAxes": [
+    2,
+    -3,
+    -1
+  ],
+  "gyroTimeShiftSec": -0.04,
+  "selectionSource": "calibration-results/0640-early-gyro-bias/resolved.json"
+}

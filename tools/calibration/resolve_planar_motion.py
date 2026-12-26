@@ -9,7 +9,7 @@ import numpy as np
 from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
 from validate_projection import Hypothesis, lens_rays
-from validate_bearing_motion import unit, apply_matrix, homography_fit, homography_error, rank_gyro
+from validate_bearing_motion import unit, apply_matrix, homography_fit, homography_error, rank_gyro, frozen_selection
 
 
 def planar_candidates(a: np.ndarray, b: np.ndarray) -> dict:
@@ -90,6 +90,7 @@ def main() -> None:
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--tracks',type=Path,required=True);p.add_argument('--measurements',type=Path,required=True)
     p.add_argument('--telemetry',type=Path,required=True);p.add_argument('--out',type=Path,required=True)
+    p.add_argument('--frozen-selection',type=Path,help='Preserve prior axes/timing without using this collection to re-rank them')
     args=p.parse_args();tracks=json.loads(args.tracks.read_text());measured=json.loads(args.measurements.read_text())
     if hashlib.sha256(args.tracks.read_bytes()).hexdigest()!=measured['sourceTracksSha256']:raise ValueError('Track provenance mismatch')
     doc=json.loads(Path('calibration-results/0640/landmarks.json').read_text())
@@ -115,9 +116,11 @@ def main() -> None:
             row['lenses'][index]['separated']=alternatives[index][choice[name]] if choice['supported'] else {'supported':False}
         rows.append(row)
         print(json.dumps({'time':row['start'],'frames':row['baselineFrames'],'resolution':choice}),flush=True)
-    ranking,support=rank_gyro(rows,np.asarray(json.loads(args.telemetry.read_text())['gyro']))
+    if args.frozen_selection:ranking,support=frozen_selection(rows,args.frozen_selection)
+    else:ranking,support=rank_gyro(rows,np.asarray(json.loads(args.telemetry.read_text())['gyro']))
     report={'sourceMeasurements':str(args.measurements),'intervals':rows,'gyroRanking':ranking,'gyroSupport':support,
         'productionChanged':False,'referenceGate':{'evaluated':False,'passed':False},
+        'frozenSelectionSource':str(args.frozen_selection) if args.frozen_selection else None,
         'limits':'Cross-lens agreement selects planar branches and is not an independent score after that selection. Point holdout and subset stability do not replace temporal/reference validation. No metric translation is recovered.'}
     args.out.write_text(json.dumps(report,indent=2,allow_nan=False))
     print(json.dumps({'gyroSupport':support,'top':ranking[:3],'applied':False}),flush=True)

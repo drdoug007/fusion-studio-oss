@@ -88,11 +88,26 @@ def reference_acceptance(before: list[dict], after: list[dict]) -> dict:
     return {'passed':bool(passed),'criterion':'Lower full orientation error at every frozen checkpoint after one time-zero heading alignment; tilt-only improvement is insufficient.','frames':rows}
 
 
+def validate_frozen_bias(motion: dict, chosen: dict, bias_report: dict | None=None) -> np.ndarray:
+    actual=np.asarray(motion.get('rawGyroBiasRadSec',[0,0,0]),dtype=float)
+    if actual.shape!=(3,) or not np.isfinite(actual).all() or np.any(np.abs(actual)>.05):
+        raise ValueError('Invalid diagnostic gyro bias')
+    if bias_report is not None:
+        if not bias_report['locallySupported'] or bias_report['selectedAxes']!=chosen['axes'] or abs(bias_report['gyroTimeShiftSec']-chosen['gyroTimeShiftSec'])>1e-8:
+            raise ValueError('Bias is unsupported or differs from frozen axes/timing')
+        expected=np.asarray(bias_report['rawBiasRadSec'])
+        if expected.shape!=(3,) or not np.allclose(actual,expected,rtol=0,atol=1e-10):
+            raise ValueError('Diagnostic bias differs from independent source-motion estimate')
+    elif np.any(actual!=0):raise ValueError('Nonzero bias requires an independently supported bias report')
+    return actual
+
+
 def main() -> None:
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('motion',type=Path);parser.add_argument('out',type=Path)
     parser.add_argument('--baseline-report',type=Path,help='Legacy-accel report for comparison against the unchanged production convention')
     parser.add_argument('--selection',type=Path,help='Evaluate only the independently selected visual-motion candidate, without reselecting from reference scores')
+    parser.add_argument('--bias-report',type=Path,help='Require a locally supported, frozen source-motion bias estimate matching this diagnostic dump')
     args=parser.parse_args();motion=json.loads(args.motion.read_text())
     if args.selection:
         selection=json.loads(args.selection.read_text())
@@ -100,6 +115,7 @@ def main() -> None:
         chosen=selection['gyroRanking'][0]
         if abs(motion.get('gyroTimeShiftSec',0)-chosen['gyroTimeShiftSec'])>1e-8:raise ValueError('Candidate gyro timing differs from visual selection')
         candidate=next(c for c in motion['candidates'] if c['axes']==chosen['axes'])
+        actual_bias=validate_frozen_bias(motion,chosen,json.loads(args.bias_report.read_text()) if args.bias_report else None)
         baseline_path=args.baseline_report or Path('calibration-results/0640-motion/legacy.json')
         baseline=json.loads(baseline_path.read_text())
         if baseline['accelerometerAxesUsed']!=[2,1,3]:raise ValueError('Baseline is not the unchanged production convention')
@@ -108,6 +124,7 @@ def main() -> None:
         report={'selectionSource':str(args.selection),'selectedFromLocalMotion':chosen,
             'accelerometerAxesUsed':motion['accelerometerAxes'],'referenceComparison':comparison,'acceptance':gate,
             'gyroTimeShiftSec':motion.get('gyroTimeShiftSec',0),'baselineSource':str(baseline_path),'productionChanged':False,
+            'rawGyroBiasRadSec':actual_bias.tolist(),'biasReport':str(args.bias_report) if args.bias_report else None,
             'limits':'No reference-based candidate reselection. Negative sampling shift leaves the first shifted gyro sample after media zero; initial heading is fit once. No runtime correction applied by this diagnostic.'}
         args.out.parent.mkdir(parents=True,exist_ok=True);args.out.write_text(json.dumps(report,indent=2,allow_nan=False))
         print(json.dumps(report,indent=2));return
