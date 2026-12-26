@@ -14,7 +14,12 @@ import java.util.Set;
 public final class GpmfExtractor {
 
     public record Vec3Sample(double timestampSec, float x, float y, float z) {}
-    public record TelemetryData(List<Vec3Sample> gyroRadSec, List<Vec3Sample> accelMps2) {}
+    public record SensorPacket(String key, String label, String units, double packetTimeSec, double packetDurationSec,
+                               long timestampMicros, long tickMillis, long totalSamples, int firstSampleIndex, int sampleCount) {}
+    public record TelemetryData(List<Vec3Sample> gyroRadSec, List<Vec3Sample> accelMps2,
+                                List<Vec3Sample> magnetometer, List<SensorPacket> sensorPackets) {
+        public TelemetryData(List<Vec3Sample> gyro, List<Vec3Sample> accel) { this(gyro,accel,List.of(),List.of()); }
+    }
 
     private static final Set<String> CONTAINER_BOXES = Set.of(
             "moov", "trak", "mdia", "minf", "stbl", "edts", "dinf"
@@ -261,6 +266,8 @@ public final class GpmfExtractor {
     private TelemetryData parseAllSamples(FileChannel ch, TrackTable track) throws IOException {
         List<Vec3Sample> gyroOut = new ArrayList<>();
         List<Vec3Sample> accelOut = new ArrayList<>();
+        List<Vec3Sample> magOut = new ArrayList<>();
+        List<SensorPacket> packets = new ArrayList<>();
 
         int sampleIdx = 0;
         long currentTicks = 0;
@@ -282,14 +289,24 @@ public final class GpmfExtractor {
                 double durSec = (double) durationTicks / track.timescale;
 
                 ByteBuffer payload = readPayload(ch, fileOffset, size);
-                parseGpmfContainer(payload, 0, size, startSec, durSec, new float[]{1f, 1f, 1f}, gyroOut, accelOut);
+                parseGpmfContainer(payload, 0, size, startSec, durSec, new float[]{1f, 1f, 1f}, gyroOut, accelOut, magOut, packets);
 
                 fileOffset += size;
                 currentTicks += durationTicks;
                 sampleIdx++;
             }
         }
-        return new TelemetryData(gyroOut, accelOut);
+        return new TelemetryData(gyroOut, accelOut, magOut, packets);
+    }
+
+    /** Bounded packet decoder shared with standalone metadata tests. Source
+     * timestamps remain the legacy packet interpolation until separately validated. */
+    static TelemetryData decodePacket(byte[] bytes, double time, double duration) {
+        var gyro=new ArrayList<Vec3Sample>();var accel=new ArrayList<Vec3Sample>();
+        var mag=new ArrayList<Vec3Sample>();var packets=new ArrayList<SensorPacket>();
+        new GpmfExtractor().parseGpmfContainer(ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN),0,bytes.length,
+                time,duration,new float[]{1,1,1},gyro,accel,mag,packets);
+        return new TelemetryData(gyro,accel,mag,packets);
     }
 
     private int getSamplesForChunk(TrackTable track, int chunk1Based) {
@@ -308,9 +325,11 @@ public final class GpmfExtractor {
     private void parseGpmfContainer(
             ByteBuffer buf, int start, int end,
             double startSec, double durSec, float[] currentScale,
-            List gyroOut, List accelOut) {
+            List<Vec3Sample> gyroOut, List<Vec3Sample> accelOut, List<Vec3Sample> magOut, List<SensorPacket> packets) {
         int pos = start;
         float[] localScale = currentScale.clone();
+        String label="",units="";
+        long timestampMicros=-1,tickMillis=-1,totalSamples=-1;
         while (pos + 8 <= end) {
             byte[] keyBytes = new byte[4];
             buf.position(pos);
@@ -325,15 +344,31 @@ public final class GpmfExtractor {
             if (dataStart + dataBytes > end) break;
             if (type == 0x00) {
 // Nested container (DEVC, STRM, etc.)
-                parseGpmfContainer(buf, dataStart, dataStart + dataBytes, startSec, durSec, localScale, gyroOut, accelOut);
+                parseGpmfContainer(buf, dataStart, dataStart + dataBytes, startSec, durSec, localScale, gyroOut, accelOut, magOut, packets);
+            } else if (("STNM".equals(key) || "SIUN".equals(key)) && type=='c') {
+                byte[] text=new byte[dataBytes];buf.position(dataStart);buf.get(text);
+                // Fusion SIUN uses single-byte µ and superscript ², not UTF-8.
+                String value=new String(text,key.equals("SIUN") ? StandardCharsets.ISO_8859_1 : StandardCharsets.UTF_8).replace("\0","");
+                if(key.equals("STNM"))label=value;else units=value;
+            } else if ("STMP".equals(key) && type=='J' && dataBytes==8) {
+                timestampMicros=buf.getLong(dataStart);
+            } else if ("TICK".equals(key) && type=='L' && dataBytes==4) {
+                tickMillis=Integer.toUnsignedLong(buf.getInt(dataStart));
+            } else if ("TSMP".equals(key) && type=='L' && dataBytes==4) {
+                totalSamples=Integer.toUnsignedLong(buf.getInt(dataStart));
             } else if ("SCAL".equals(key)) {
                 localScale = readScaleFactors(buf, dataStart, type, structSize, repeat);
             } else if ("GYRO".equals(key) && type == 's' && structSize == 6) {
                 // GoPro Fusion stores GYRO as 3x int16 (rad/s after SCAL).
+                packets.add(new SensorPacket(key,label,units,startSec,durSec,timestampMicros,tickMillis,totalSamples,gyroOut.size(),repeat));
                 readTriplets(buf, dataStart, type, repeat, startSec, durSec, localScale, gyroOut);
             } else if ("ACCL".equals(key) && type == 'f' && structSize == 12) {
                 // GoPro Fusion stores ACCL as 3x float32 (m/s^2 after SCAL).
+                packets.add(new SensorPacket(key,label,units,startSec,durSec,timestampMicros,tickMillis,totalSamples,accelOut.size(),repeat));
                 readTriplets(buf, dataStart, type, repeat, startSec, durSec, localScale, accelOut);
+            } else if ("MAGN".equals(key) && type=='f' && structSize==12) {
+                packets.add(new SensorPacket(key,label,units,startSec,durSec,timestampMicros,tickMillis,totalSamples,magOut.size(),repeat));
+                readTriplets(buf,dataStart,type,repeat,startSec,durSec,localScale,magOut);
             }
             pos = dataStart + paddedBytes;
         }
@@ -356,7 +391,7 @@ public final class GpmfExtractor {
     }
     private void readTriplets(
             ByteBuffer buf, int offset, byte type, int repeat,
-            double startSec, double durSec, float[] scale, List out) {
+            double startSec, double durSec, float[] scale, List<Vec3Sample> out) {
         buf.position(offset);
         for (int i = 0; i < repeat; i++) {
             // GoPro Fusion sensor axes: Z, X, Y or Y, X, Z depending on orientation;

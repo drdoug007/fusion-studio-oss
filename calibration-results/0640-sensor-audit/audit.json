@@ -1,0 +1,1160 @@
+{
+  "source": "/Users/doug/2018-12-28/100GFRNT/GPFR0640.MP4",
+  "streams": {
+    "GYRO": {
+      "packetCount": 420,
+      "labels": [
+        "Gyroscope (z,x,y)"
+      ],
+      "units": [
+        "rad/s"
+      ],
+      "highResolutionClockPackets": 420,
+      "clockFitRejectedPackets": [],
+      "clockFitPolicy": "Exclude offsets more than 1 second from median STMP-minus-PTS; retain raw packet metadata.",
+      "tickClockPackets": 420,
+      "counterMinusActualCount": {
+        "count": 419,
+        "min": 0.0,
+        "p05": 0.0,
+        "median": 0.0,
+        "p95": 0.0,
+        "max": 0.0
+      },
+      "packetSampleCounts": {
+        "count": 420,
+        "min": 3200.0,
+        "p05": 3200.0,
+        "median": 3300.0,
+        "p95": 3300.0,
+        "max": 3300.0
+      },
+      "firstPackets": [
+        {
+          "key": "GYRO",
+          "label": "Gyroscope (z,x,y)",
+          "units": "rad/s",
+          "packetTimeSec": 0,
+          "packetDurationSec": 1.001,
+          "timestampMicros": 10117134,
+          "tickMillis": 10335,
+          "totalSamples": 3300,
+          "firstSampleIndex": 0,
+          "sampleCount": 3300
+        },
+        {
+          "key": "GYRO",
+          "label": "Gyroscope (z,x,y)",
+          "units": "rad/s",
+          "packetTimeSec": 1.001,
+          "packetDurationSec": 1.001,
+          "timestampMicros": 11132634,
+          "tickMillis": 11351,
+          "totalSamples": 6600,
+          "firstSampleIndex": 3300,
+          "sampleCount": 3300
+        },
+        {
+          "key": "GYRO",
+          "label": "Gyroscope (z,x,y)",
+          "units": "rad/s",
+          "packetTimeSec": 2.002,
+          "packetDurationSec": 1.001,
+          "timestampMicros": 12148133,
+          "tickMillis": 12366,
+          "totalSamples": 9800,
+          "firstSampleIndex": 6600,
+          "sampleCount": 3200
+        }
+      ],
+      "sensorSecondsPerMediaSecond": 1.0000001938640068,
+      "sensorOriginSec": 10.133143618685658,
+      "clockFitResidualSec": {
+        "count": 420,
+        "min": -0.016009618685657756,
+        "p05": -0.013841897937258806,
+        "median": -0.00014278772626141745,
+        "p95": 0.013618702107569894,
+        "max": 0.015326644955450774
+      },
+      "phaseAgainstGyroClockSec": {
+        "count": 420,
+        "min": -0.016009615581969533,
+        "p05": -0.013841895253794688,
+        "median": -0.00014278769857867246,
+        "p95": 0.013618699467400566,
+        "max": 0.015326641984160005
+      },
+      "tickMinusHighResolutionSec": {
+        "count": 420,
+        "min": 0.2160809999999742,
+        "p05": 0.21633600000001252,
+        "median": 0.21760099999999838,
+        "p95": 0.21896540000000259,
+        "max": 0.24904599999999277
+      }
+    },
+    "ACCL": {
+      "packetCount": 420,
+      "labels": [
+        "Accelerometer (up/down, right/left, forward/back)"
+      ],
+      "units": [
+        "m/s\u00b2"
+      ],
+      "highResolutionClockPackets": 420,
+      "clockFitRejectedPackets": [
+        {
+          "key": "ACCL",
+          "label": "Accelerometer (up/down, right/left, forward/back)",
+          "units": "m/s\u00b2",
+          "packetTimeSec": 240.24,
+          "packetDurationSec": 1.001,
+          "timestampMicros": 4716953184596131840,
+          "tickMillis": 250577,
+          "totalSamples": 46159,
+          "firstSampleIndex": 45969,
+          "sampleCount": 190
+        }
+      ],
+      "clockFitPolicy": "Exclude offsets more than 1 second from median STMP-minus-PTS; retain raw packet metadata.",
+      "tickClockPackets": 420,
+      "counterMinusActualCount": {
+        "count": 419,
+        "min": 0.0,
+        "p05": 0.0,
+        "median": 0.0,
+        "p95": 0.0,
+        "max": 0.0
+      },
+      "packetSampleCounts": {
+        "count": 420,
+        "min": 187.0,
+        "p05": 189.0,
+        "median": 192.0,
+        "p95": 194.0,
+        "max": 198.0
+      },
+      "firstPackets": [
+        {
+          "key": "ACCL",
+          "label": "Accelerometer (up/down, right/left, forward/back)",
+          "units": "m/s\u00b2",
+          "packetTimeSec": 0,
+          "packetDurationSec": 1.001,
+          "timestampMicros": 10091547,
+          "tickMillis": 10309,
+          "totalSamples": 198,
+          "firstSampleIndex": 0,
+          "sampleCount": 198
+        },
+        {
+          "key": "ACCL",
+          "label": "Accelerometer (up/down, right/left, forward/back)",
+          "units": "m/s\u00b2",
+          "packetTimeSec": 1.001,
+          "packetDurationSec": 1.001,
+          "timestampMicros": 11117020,
+          "tickMillis": 11338,
+          "totalSamples": 389,
+          "firstSampleIndex": 198,
+          "sampleCount": 191
+        },
+        {
+          "key": "ACCL",
+          "label": "Accelerometer (up/down, right/left, forward/back)",
+          "units": "m/s\u00b2",
+          "packetTimeSec": 2.002,
+          "packetDurationSec": 1.001,
+          "timestampMicros": 12129833,
+          "tickMillis": 12343,
+          "totalSamples": 579,
+          "firstSampleIndex": 389,
+          "sampleCount": 190
+        }
+      ],
+      "sensorSecondsPerMediaSecond": 0.9999991443244416,
+      "sensorOriginSec": 10.122449588581688,
+      "clockFitResidualSec": {
+        "count": 419,
+        "min": -0.030902588581687596,
+        "p05": -0.004992874593921215,
+        "median": -0.00017432305096320988,
+        "p95": 0.005184335411188807,
+        "max": 0.007858190885031036
+      },
+      "phaseAgainstGyroClockSec": {
+        "count": 419,
+        "min": -0.04159661062157195,
+        "p05": -0.016034322821269598,
+        "median": -0.011071440152761625,
+        "p95": -0.005711827981301814,
+        "max": -0.0029692634596045764
+      },
+      "tickMinusHighResolutionSec": {
+        "count": 419,
+        "min": 0.21051199999999426,
+        "p05": 0.21317329999998283,
+        "median": 0.2173670000000243,
+        "p95": 0.22020530000000135,
+        "max": 0.22373199999998405
+      }
+    },
+    "MAGN": {
+      "packetCount": 420,
+      "labels": [
+        ""
+      ],
+      "units": [
+        "\u00b5T"
+      ],
+      "highResolutionClockPackets": 0,
+      "clockFitRejectedPackets": [],
+      "clockFitPolicy": "Exclude offsets more than 1 second from median STMP-minus-PTS; retain raw packet metadata.",
+      "tickClockPackets": 420,
+      "counterMinusActualCount": {
+        "count": 419,
+        "min": 0.0,
+        "p05": 0.0,
+        "median": 0.0,
+        "p95": 0.0,
+        "max": 0.0
+      },
+      "packetSampleCounts": {
+        "count": 420,
+        "min": 23.0,
+        "p05": 23.0,
+        "median": 23.0,
+        "p95": 24.0,
+        "max": 24.0
+      },
+      "firstPackets": [
+        {
+          "key": "MAGN",
+          "label": "",
+          "units": "\u00b5T",
+          "packetTimeSec": 0,
+          "packetDurationSec": 1.001,
+          "timestampMicros": -1,
+          "tickMillis": 10319,
+          "totalSamples": 24,
+          "firstSampleIndex": 0,
+          "sampleCount": 24
+        },
+        {
+          "key": "MAGN",
+          "label": "",
+          "units": "\u00b5T",
+          "packetTimeSec": 1.001,
+          "packetDurationSec": 1.001,
+          "timestampMicros": -1,
+          "tickMillis": 11348,
+          "totalSamples": 48,
+          "firstSampleIndex": 24,
+          "sampleCount": 24
+        },
+        {
+          "key": "MAGN",
+          "label": "",
+          "units": "\u00b5T",
+          "packetTimeSec": 2.002,
+          "packetDurationSec": 1.001,
+          "timestampMicros": -1,
+          "tickMillis": 12382,
+          "totalSamples": 71,
+          "firstSampleIndex": 48,
+          "sampleCount": 23
+        }
+      ]
+    }
+  },
+  "gyroBias": {
+    "selectionIntervalSec": [
+      1,
+      90
+    ],
+    "criteria": "1 s windows: gyro vector std < .005 rad/s, accel magnitude std < .2 m/s\u00b2, median norm within .5 m/s\u00b2 of g, direction std < .015. Slow constant turns remain a confounder.",
+    "candidateWindows": [],
+    "supported": false
+  },
+  "magnetometer": {
+    "sampleCount": 9775,
+    "normRawUnits": {
+      "count": 9775,
+      "min": 2.1840329667841556,
+      "p05": 12.632141540130663,
+      "median": 23.54697491823527,
+      "p95": 43.49337895415058,
+      "max": 59.19239816057464
+    },
+    "highResolutionTimestampAvailable": false,
+    "candidateConventionResults": [
+      {
+        "axes": [
+          -1,
+          -2,
+          -3
+        ],
+        "trainingRmsDirectionDeg": 14.8194475887603,
+        "validationDirectionErrorsDeg": {
+          "180": 73.65815863780792,
+          "375": 98.1723560338035
+        },
+        "worldFieldUnit": [
+          0.03195488073103329,
+          0.9731999708099124,
+          -0.22772945003457737
+        ],
+        "horizontalFraction": 0.22996046794087377
+      },
+      {
+        "axes": [
+          1,
+          2,
+          3
+        ],
+        "trainingRmsDirectionDeg": 14.8194475887603,
+        "validationDirectionErrorsDeg": {
+          "180": 73.65815863780792,
+          "375": 98.1723560338035
+        },
+        "worldFieldUnit": [
+          -0.03195488073103329,
+          -0.9731999708099124,
+          0.22772945003457737
+        ],
+        "horizontalFraction": 0.22996046794087377
+      },
+      {
+        "axes": [
+          -1,
+          2,
+          3
+        ],
+        "trainingRmsDirectionDeg": 18.90097957043474,
+        "validationDirectionErrorsDeg": {
+          "180": 53.93069711785659,
+          "375": 109.26746261036745
+        },
+        "worldFieldUnit": [
+          0.04221224293399272,
+          -0.9946404495361904,
+          0.09438486474497185
+        ],
+        "horizontalFraction": 0.10339427521117912
+      },
+      {
+        "axes": [
+          1,
+          -2,
+          -3
+        ],
+        "trainingRmsDirectionDeg": 18.90097957043474,
+        "validationDirectionErrorsDeg": {
+          "180": 53.93069711785659,
+          "375": 109.26746261036745
+        },
+        "worldFieldUnit": [
+          -0.04221224293399272,
+          0.9946404495361904,
+          -0.09438486474497185
+        ],
+        "horizontalFraction": 0.10339427521117912
+      },
+      {
+        "axes": [
+          -1,
+          3,
+          2
+        ],
+        "trainingRmsDirectionDeg": 21.109141262946853,
+        "validationDirectionErrorsDeg": {
+          "180": 64.12372904269307,
+          "375": 116.73080027437526
+        },
+        "worldFieldUnit": [
+          -0.013745284714933905,
+          -0.9726977764332022,
+          -0.23166808772467917
+        ],
+        "horizontalFraction": 0.23207549573771083
+      },
+      {
+        "axes": [
+          1,
+          -3,
+          -2
+        ],
+        "trainingRmsDirectionDeg": 21.109141262946853,
+        "validationDirectionErrorsDeg": {
+          "180": 64.12372904269307,
+          "375": 116.73080027437526
+        },
+        "worldFieldUnit": [
+          0.013745284714933905,
+          0.9726977764332022,
+          0.23166808772467917
+        ],
+        "horizontalFraction": 0.23207549573771083
+      },
+      {
+        "axes": [
+          -1,
+          -3,
+          -2
+        ],
+        "trainingRmsDirectionDeg": 23.84897203507391,
+        "validationDirectionErrorsDeg": {
+          "180": 45.67198984312001,
+          "375": 76.13365460365117
+        },
+        "worldFieldUnit": [
+          0.09142418708204361,
+          0.9914363823671887,
+          0.09324975997314518
+        ],
+        "horizontalFraction": 0.13059058051276784
+      },
+      {
+        "axes": [
+          1,
+          3,
+          2
+        ],
+        "trainingRmsDirectionDeg": 23.84897203507391,
+        "validationDirectionErrorsDeg": {
+          "180": 45.67198984312001,
+          "375": 76.13365460365117
+        },
+        "worldFieldUnit": [
+          -0.09142418708204361,
+          -0.9914363823671887,
+          -0.09324975997314518
+        ],
+        "horizontalFraction": 0.13059058051276784
+      },
+      {
+        "axes": [
+          -3,
+          2,
+          1
+        ],
+        "trainingRmsDirectionDeg": 41.94566366092465,
+        "validationDirectionErrorsDeg": {
+          "180": 81.2772394598501,
+          "375": 103.20148362077323
+        },
+        "worldFieldUnit": [
+          -0.5270996741602558,
+          -0.8489979126282523,
+          -0.03699294328682952
+        ],
+        "horizontalFraction": 0.5283962001688416
+      },
+      {
+        "axes": [
+          3,
+          -2,
+          -1
+        ],
+        "trainingRmsDirectionDeg": 41.94566366092465,
+        "validationDirectionErrorsDeg": {
+          "180": 81.2772394598501,
+          "375": 103.20148362077323
+        },
+        "worldFieldUnit": [
+          0.5270996741602558,
+          0.8489979126282523,
+          0.03699294328682952
+        ],
+        "horizontalFraction": 0.5283962001688416
+      },
+      {
+        "axes": [
+          -3,
+          -2,
+          -1
+        ],
+        "trainingRmsDirectionDeg": 45.89745725867412,
+        "validationDirectionErrorsDeg": {
+          "180": 32.690561454653924,
+          "375": 67.56462832359827
+        },
+        "worldFieldUnit": [
+          -0.26029091129872084,
+          0.9305176213594162,
+          0.2576540273989437
+        ],
+        "horizontalFraction": 0.36624712468443243
+      },
+      {
+        "axes": [
+          3,
+          2,
+          1
+        ],
+        "trainingRmsDirectionDeg": 45.89745725867412,
+        "validationDirectionErrorsDeg": {
+          "180": 32.690561454653924,
+          "375": 67.56462832359827
+        },
+        "worldFieldUnit": [
+          0.26029091129872084,
+          -0.9305176213594162,
+          -0.2576540273989437
+        ],
+        "horizontalFraction": 0.36624712468443243
+      },
+      {
+        "axes": [
+          -2,
+          3,
+          1
+        ],
+        "trainingRmsDirectionDeg": 46.64899344488818,
+        "validationDirectionErrorsDeg": {
+          "180": 52.65981766847605,
+          "375": 74.80417010604219
+        },
+        "worldFieldUnit": [
+          -0.2752251148012951,
+          -0.9225196078669315,
+          -0.27057107990998736
+        ],
+        "horizontalFraction": 0.3859502210143723
+      },
+      {
+        "axes": [
+          2,
+          -3,
+          -1
+        ],
+        "trainingRmsDirectionDeg": 46.64899344488818,
+        "validationDirectionErrorsDeg": {
+          "180": 52.65981766847605,
+          "375": 74.80417010604219
+        },
+        "worldFieldUnit": [
+          0.2752251148012951,
+          0.9225196078669315,
+          0.27057107990998736
+        ],
+        "horizontalFraction": 0.3859502210143723
+      },
+      {
+        "axes": [
+          -2,
+          -3,
+          -1
+        ],
+        "trainingRmsDirectionDeg": 47.74138631461853,
+        "validationDirectionErrorsDeg": {
+          "180": 28.45066020660326,
+          "375": 82.69757113421434
+        },
+        "worldFieldUnit": [
+          0.08560157861576215,
+          0.9214706696129998,
+          0.37889863391342415
+        ],
+        "horizontalFraction": 0.3884479438006714
+      },
+      {
+        "axes": [
+          2,
+          3,
+          1
+        ],
+        "trainingRmsDirectionDeg": 47.74138631461853,
+        "validationDirectionErrorsDeg": {
+          "180": 28.45066020660326,
+          "375": 82.69757113421434
+        },
+        "worldFieldUnit": [
+          -0.08560157861576215,
+          -0.9214706696129998,
+          -0.37889863391342415
+        ],
+        "horizontalFraction": 0.3884479438006714
+      },
+      {
+        "axes": [
+          -3,
+          -2,
+          1
+        ],
+        "trainingRmsDirectionDeg": 52.44944592633602,
+        "validationDirectionErrorsDeg": {
+          "180": 117.00262236317994,
+          "375": 137.69904420851339
+        },
+        "worldFieldUnit": [
+          -0.4931326199808137,
+          0.8521008770397228,
+          0.17534056706590642
+        ],
+        "horizontalFraction": 0.523377583918279
+      },
+      {
+        "axes": [
+          3,
+          2,
+          -1
+        ],
+        "trainingRmsDirectionDeg": 52.44944592633602,
+        "validationDirectionErrorsDeg": {
+          "180": 117.00262236317994,
+          "375": 137.69904420851339
+        },
+        "worldFieldUnit": [
+          0.4931326199808137,
+          -0.8521008770397228,
+          -0.17534056706590642
+        ],
+        "horizontalFraction": 0.523377583918279
+      },
+      {
+        "axes": [
+          -3,
+          2,
+          -1
+        ],
+        "trainingRmsDirectionDeg": 55.587847171388376,
+        "validationDirectionErrorsDeg": {
+          "180": 72.40404959506593,
+          "375": 111.3265648408181
+        },
+        "worldFieldUnit": [
+          -0.4678721226296924,
+          -0.880576103284875,
+          0.07537508334729133
+        ],
+        "horizontalFraction": 0.4739047650357876
+      },
+      {
+        "axes": [
+          3,
+          -2,
+          1
+        ],
+        "trainingRmsDirectionDeg": 55.587847171388376,
+        "validationDirectionErrorsDeg": {
+          "180": 72.40404959506593,
+          "375": 111.3265648408181
+        },
+        "worldFieldUnit": [
+          0.4678721226296924,
+          0.880576103284875,
+          -0.07537508334729133
+        ],
+        "horizontalFraction": 0.4739047650357876
+      },
+      {
+        "axes": [
+          -3,
+          -1,
+          -2
+        ],
+        "trainingRmsDirectionDeg": 58.074102357535025,
+        "validationDirectionErrorsDeg": {
+          "180": 54.43342458711778,
+          "375": 79.0932740519462
+        },
+        "worldFieldUnit": [
+          -0.583220494406175,
+          0.8105239092789164,
+          0.0538966361829749
+        ],
+        "horizontalFraction": 0.5857055510128132
+      },
+      {
+        "axes": [
+          3,
+          1,
+          2
+        ],
+        "trainingRmsDirectionDeg": 58.074102357535025,
+        "validationDirectionErrorsDeg": {
+          "180": 54.43342458711778,
+          "375": 79.0932740519462
+        },
+        "worldFieldUnit": [
+          0.583220494406175,
+          -0.8105239092789164,
+          -0.0538966361829749
+        ],
+        "horizontalFraction": 0.5857055510128132
+      },
+      {
+        "axes": [
+          -2,
+          3,
+          -1
+        ],
+        "trainingRmsDirectionDeg": 58.50393087382397,
+        "validationDirectionErrorsDeg": {
+          "180": 79.59990297099239,
+          "375": 96.82685466739004
+        },
+        "worldFieldUnit": [
+          -0.12808883305000796,
+          -0.9676028431481566,
+          -0.2175729504775149
+        ],
+        "horizontalFraction": 0.25247720279582464
+      },
+      {
+        "axes": [
+          2,
+          -3,
+          1
+        ],
+        "trainingRmsDirectionDeg": 58.50393087382397,
+        "validationDirectionErrorsDeg": {
+          "180": 79.59990297099239,
+          "375": 96.82685466739004
+        },
+        "worldFieldUnit": [
+          0.12808883305000796,
+          0.9676028431481566,
+          0.2175729504775149
+        ],
+        "horizontalFraction": 0.25247720279582464
+      },
+      {
+        "axes": [
+          -2,
+          1,
+          3
+        ],
+        "trainingRmsDirectionDeg": 58.52446714815753,
+        "validationDirectionErrorsDeg": {
+          "180": 17.797453455921747,
+          "375": 47.29019699825043
+        },
+        "worldFieldUnit": [
+          0.014922609458013148,
+          -0.8735725843050289,
+          0.4864650611067531
+        ],
+        "horizontalFraction": 0.48669388731587065
+      },
+      {
+        "axes": [
+          2,
+          -1,
+          -3
+        ],
+        "trainingRmsDirectionDeg": 58.52446714815753,
+        "validationDirectionErrorsDeg": {
+          "180": 17.797453455921747,
+          "375": 47.29019699825043
+        },
+        "worldFieldUnit": [
+          -0.014922609458013148,
+          0.8735725843050289,
+          -0.4864650611067531
+        ],
+        "horizontalFraction": 0.48669388731587065
+      },
+      {
+        "axes": [
+          -3,
+          1,
+          2
+        ],
+        "trainingRmsDirectionDeg": 59.013037643171,
+        "validationDirectionErrorsDeg": {
+          "180": 32.26988404865011,
+          "375": 25.94851049948962
+        },
+        "worldFieldUnit": [
+          -0.4760851952581329,
+          -0.8479330902929522,
+          0.23313592868168106
+        ],
+        "horizontalFraction": 0.5301032676622965
+      },
+      {
+        "axes": [
+          3,
+          -1,
+          -2
+        ],
+        "trainingRmsDirectionDeg": 59.013037643171,
+        "validationDirectionErrorsDeg": {
+          "180": 32.26988404865011,
+          "375": 25.94851049948962
+        },
+        "worldFieldUnit": [
+          0.4760851952581329,
+          0.8479330902929522,
+          -0.23313592868168106
+        ],
+        "horizontalFraction": 0.5301032676622965
+      },
+      {
+        "axes": [
+          -2,
+          -1,
+          -3
+        ],
+        "trainingRmsDirectionDeg": 59.32899121865601,
+        "validationDirectionErrorsDeg": {
+          "180": 40.26606646368833,
+          "375": 51.66178006646115
+        },
+        "worldFieldUnit": [
+          -0.2665271365918404,
+          0.8890860476614024,
+          -0.3721414856126372
+        ],
+        "horizontalFraction": 0.4577401007709792
+      },
+      {
+        "axes": [
+          2,
+          1,
+          3
+        ],
+        "trainingRmsDirectionDeg": 59.32899121865601,
+        "validationDirectionErrorsDeg": {
+          "180": 40.26606646368833,
+          "375": 51.66178006646115
+        },
+        "worldFieldUnit": [
+          0.2665271365918404,
+          -0.8890860476614024,
+          0.3721414856126372
+        ],
+        "horizontalFraction": 0.4577401007709792
+      },
+      {
+        "axes": [
+          -2,
+          -3,
+          1
+        ],
+        "trainingRmsDirectionDeg": 60.20928878978847,
+        "validationDirectionErrorsDeg": {
+          "180": 85.70227107422096,
+          "375": 117.08411074062896
+        },
+        "worldFieldUnit": [
+          -0.11811819965231958,
+          0.9312717375292875,
+          0.3446462560221377
+        ],
+        "horizontalFraction": 0.36432533658693317
+      },
+      {
+        "axes": [
+          2,
+          3,
+          -1
+        ],
+        "trainingRmsDirectionDeg": 60.20928878978847,
+        "validationDirectionErrorsDeg": {
+          "180": 85.70227107422096,
+          "375": 117.08411074062896
+        },
+        "worldFieldUnit": [
+          0.11811819965231958,
+          -0.9312717375292875,
+          -0.3446462560221377
+        ],
+        "horizontalFraction": 0.36432533658693317
+      },
+      {
+        "axes": [
+          -1,
+          2,
+          -3
+        ],
+        "trainingRmsDirectionDeg": 68.3340177650285,
+        "validationDirectionErrorsDeg": {
+          "180": 130.58805350468796,
+          "375": 152.92756243822248
+        },
+        "worldFieldUnit": [
+          -0.1414599958961824,
+          -0.5200765356158227,
+          -0.8423238490407925
+        ],
+        "horizontalFraction": 0.8541196620508416
+      },
+      {
+        "axes": [
+          1,
+          -2,
+          3
+        ],
+        "trainingRmsDirectionDeg": 68.3340177650285,
+        "validationDirectionErrorsDeg": {
+          "180": 130.58805350468796,
+          "375": 152.92756243822248
+        },
+        "worldFieldUnit": [
+          0.1414599958961824,
+          0.5200765356158227,
+          0.8423238490407925
+        ],
+        "horizontalFraction": 0.8541196620508416
+      },
+      {
+        "axes": [
+          -3,
+          -1,
+          2
+        ],
+        "trainingRmsDirectionDeg": 69.98222926613,
+        "validationDirectionErrorsDeg": {
+          "180": 134.97935904091148,
+          "375": 142.55879969248167
+        },
+        "worldFieldUnit": [
+          -0.7801969328265976,
+          -0.563792380605631,
+          0.2709813602058356
+        ],
+        "horizontalFraction": 0.8259165524258703
+      },
+      {
+        "axes": [
+          3,
+          1,
+          -2
+        ],
+        "trainingRmsDirectionDeg": 69.98222926613,
+        "validationDirectionErrorsDeg": {
+          "180": 134.97935904091148,
+          "375": 142.55879969248167
+        },
+        "worldFieldUnit": [
+          0.7801969328265976,
+          0.563792380605631,
+          -0.2709813602058356
+        ],
+        "horizontalFraction": 0.8259165524258703
+      },
+      {
+        "axes": [
+          -1,
+          -2,
+          3
+        ],
+        "trainingRmsDirectionDeg": 73.67286860039069,
+        "validationDirectionErrorsDeg": {
+          "180": 43.8214421517269,
+          "375": 67.47140971142876
+        },
+        "worldFieldUnit": [
+          0.3837568515903554,
+          0.6445546089427082,
+          0.6612715289109083
+        ],
+        "horizontalFraction": 0.7645582751437018
+      },
+      {
+        "axes": [
+          1,
+          2,
+          -3
+        ],
+        "trainingRmsDirectionDeg": 73.67286860039069,
+        "validationDirectionErrorsDeg": {
+          "180": 43.8214421517269,
+          "375": 67.47140971142876
+        },
+        "worldFieldUnit": [
+          -0.3837568515903554,
+          -0.6445546089427082,
+          -0.6612715289109083
+        ],
+        "horizontalFraction": 0.7645582751437018
+      },
+      {
+        "axes": [
+          -1,
+          3,
+          -2
+        ],
+        "trainingRmsDirectionDeg": 74.93728163885731,
+        "validationDirectionErrorsDeg": {
+          "180": 110.61061487417966,
+          "375": 138.16915734237577
+        },
+        "worldFieldUnit": [
+          -0.1143019187432113,
+          -0.6303803828592132,
+          -0.7678252693666002
+        ],
+        "horizontalFraction": 0.776286398764188
+      },
+      {
+        "axes": [
+          1,
+          -3,
+          2
+        ],
+        "trainingRmsDirectionDeg": 74.93728163885731,
+        "validationDirectionErrorsDeg": {
+          "180": 110.61061487417966,
+          "375": 138.16915734237577
+        },
+        "worldFieldUnit": [
+          0.1143019187432113,
+          0.6303803828592132,
+          0.7678252693666002
+        ],
+        "horizontalFraction": 0.776286398764188
+      },
+      {
+        "axes": [
+          -2,
+          1,
+          -3
+        ],
+        "trainingRmsDirectionDeg": 75.82052910293494,
+        "validationDirectionErrorsDeg": {
+          "180": 108.58127872729015,
+          "375": 110.51112301922232
+        },
+        "worldFieldUnit": [
+          -0.2916991129559582,
+          0.7701007168484234,
+          -0.5673239933320745
+        ],
+        "horizontalFraction": 0.6379223196514954
+      },
+      {
+        "axes": [
+          2,
+          -1,
+          3
+        ],
+        "trainingRmsDirectionDeg": 75.82052910293494,
+        "validationDirectionErrorsDeg": {
+          "180": 108.58127872729015,
+          "375": 110.51112301922232
+        },
+        "worldFieldUnit": [
+          0.2916991129559582,
+          -0.7701007168484234,
+          0.5673239933320745
+        ],
+        "horizontalFraction": 0.6379223196514954
+      },
+      {
+        "axes": [
+          -3,
+          1,
+          -2
+        ],
+        "trainingRmsDirectionDeg": 77.88290186449656,
+        "validationDirectionErrorsDeg": {
+          "180": 83.27281443586853,
+          "375": 105.28011301628128
+        },
+        "worldFieldUnit": [
+          -0.7669559273416842,
+          0.6276006061591137,
+          0.13377624850537
+        ],
+        "horizontalFraction": 0.778535470706835
+      },
+      {
+        "axes": [
+          3,
+          -1,
+          2
+        ],
+        "trainingRmsDirectionDeg": 77.88290186449656,
+        "validationDirectionErrorsDeg": {
+          "180": 83.27281443586853,
+          "375": 105.28011301628128
+        },
+        "worldFieldUnit": [
+          0.7669559273416842,
+          -0.6276006061591137,
+          -0.13377624850537
+        ],
+        "horizontalFraction": 0.778535470706835
+      },
+      {
+        "axes": [
+          -1,
+          -3,
+          2
+        ],
+        "trainingRmsDirectionDeg": 79.17982856660625,
+        "validationDirectionErrorsDeg": {
+          "180": 28.665915172671177,
+          "375": 60.85734660251095
+        },
+        "worldFieldUnit": [
+          0.3709905276394671,
+          0.7721936271469615,
+          0.5158323667582418
+        ],
+        "horizontalFraction": 0.6353872851998374
+      },
+      {
+        "axes": [
+          1,
+          3,
+          -2
+        ],
+        "trainingRmsDirectionDeg": 79.17982856660625,
+        "validationDirectionErrorsDeg": {
+          "180": 28.665915172671177,
+          "375": 60.85734660251095
+        },
+        "worldFieldUnit": [
+          -0.3709905276394671,
+          -0.7721936271469615,
+          -0.5158323667582418
+        ],
+        "horizontalFraction": 0.6353872851998374
+      },
+      {
+        "axes": [
+          -2,
+          -1,
+          3
+        ],
+        "trainingRmsDirectionDeg": 81.30037293699618,
+        "validationDirectionErrorsDeg": {
+          "180": 107.4772285397703,
+          "375": 133.7114780786654
+        },
+        "worldFieldUnit": [
+          -0.11453084093038966,
+          -0.7074488623045364,
+          0.6974229661402003
+        ],
+        "horizontalFraction": 0.7067645344978886
+      },
+      {
+        "axes": [
+          2,
+          1,
+          -3
+        ],
+        "trainingRmsDirectionDeg": 81.30037293699618,
+        "validationDirectionErrorsDeg": {
+          "180": 107.4772285397703,
+          "375": 133.7114780786654
+        },
+        "worldFieldUnit": [
+          0.11453084093038966,
+          0.7074488623045364,
+          -0.6974229661402003
+        ],
+        "horizontalFraction": 0.7067645344978886
+      }
+    ]
+  },
+  "productionChanged": false,
+  "limits": "Packet-interpolated timestamps remain in samples. No gyro bias or magnetic correction applied. TICK semantics and absolute clock origins need validation; magnetic training/validation use optical reference poses, not the Madgwick output."
+}
